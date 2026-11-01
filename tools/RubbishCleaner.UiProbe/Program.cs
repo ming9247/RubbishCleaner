@@ -171,6 +171,15 @@ public static class Program
                 $"滚到底后「关于软件」应完整可见（y={top:F0}..{bottom:F0}，视口 {scroll.ViewportHeight:F0}）");
         }
 
+        // v0.9.7：关于卡片里的「反馈问题」按钮必须存在且绑定了命令（否则点了没反应）。
+        scroll.ScrollToEnd();
+        Layout(content, 1200, 700);
+        var feedback = Descendants(scroll)
+            .OfType<Button>()
+            .FirstOrDefault(b => (b.Content as string)?.Contains("Issue") == true);
+        Check(feedback is not null, "「关于软件」里要有「反馈问题（GitHub Issue）」按钮");
+        Check(feedback?.Command is not null, "反馈按钮必须绑定了命令");
+
         // 窗口够高时不该出现多余滚动条。
         scroll.ScrollToTop();
         Layout(content, 1200, 1200);

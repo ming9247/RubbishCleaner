@@ -1,0 +1,53 @@
+name: 功能建议
+description: 想要的能力、觉得别扭的交互，或希望新增/调整的检测规则
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提之前建议先看一眼 [README](https://github.com/ming9247/RubbishCleaner#readme) 的「重要提示」和路线图——
+        有些能力是**刻意不做**的（例如不按名字猜残留、不做静默删除），原因写在文末的 ADR 里。
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: 你遇到的场景 / 痛点
+      description: 先说场景，再说想要的功能——这样我能判断该不该做、怎么做
+      placeholder: |
+        场景：我经常批量卸载软件，但每次都要一个个点。
+        想要：能多选后一次性卸载。
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: 你期望的做法（可选）
+      description: 如果对实现有想法，写在这里；没有就留空
+    validations:
+      required: false
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 大概属于哪一块
+      options:
+        - 启动项检测 / 风险分
+        - 已安装软件 / 卸载
+        - 残留扫描 / 清理
+        - 一致性报告
+        - 备份与回滚
+        - 特征库（在线更新 / 离线编辑 / 规则）
+        - 界面 / 交互
+        - 其它
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我搜索过已有 issue / Discussions，没有重复
+          required: true

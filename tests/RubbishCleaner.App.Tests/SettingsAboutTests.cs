@@ -104,6 +104,53 @@ public class SettingsAboutTests
     }
 
     [Fact]
+    public void IssuesUrl_PointsToGitHubIssuesPage()
+    {
+        var vm = CreateVm(_ => { });
+
+        Assert.Equal(AppLinks.IssuesUrl, vm.IssuesUrl);
+        Assert.StartsWith("https://github.com/ming9247/RubbishCleaner/", vm.IssuesUrl, StringComparison.OrdinalIgnoreCase);
+        Assert.EndsWith("/issues", vm.IssuesUrl, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void OpenIssuesCommand_OpensIssuesUrl()
+    {
+        var opened = new List<string>();
+        var vm = CreateVm(url => opened.Add(url));
+
+        vm.OpenIssuesCommand.Execute(null);
+
+        Assert.Equal([AppLinks.IssuesUrl], opened);
+        Assert.Null(vm.ErrorText);
+        Assert.Contains(AppLinks.IssuesUrl, vm.LinkStatusText);
+    }
+
+    [Fact]
+    public void OpenRepositoryCommand_OpensRepositoryUrl()
+    {
+        var opened = new List<string>();
+        var vm = CreateVm(url => opened.Add(url));
+
+        vm.OpenRepositoryCommand.Execute(null);
+
+        Assert.Equal([AppLinks.RepositoryUrl], opened);
+        Assert.Contains(AppLinks.RepositoryUrl, vm.LinkStatusText);
+    }
+
+    [Fact]
+    public void OpenIssues_WhenBrowserFails_SetsCopyableErrorWithoutThrowing()
+    {
+        var vm = CreateVm(_ => throw new InvalidOperationException("没有默认浏览器"));
+
+        var ex = Record.Exception(() => vm.OpenIssuesCommand.Execute(null));
+
+        Assert.Null(ex);
+        Assert.Null(vm.LinkStatusText);
+        Assert.Contains(AppLinks.IssuesUrl, vm.ErrorText);
+    }
+
+    [Fact]
     public void AppVersionText_ComesFromTheAssembly()
     {
         var expected = "v" + typeof(RubbishCleaner.App.App).Assembly.GetName().Version!.ToString(3);

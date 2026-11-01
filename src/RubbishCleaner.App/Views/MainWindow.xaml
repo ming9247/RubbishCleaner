@@ -1554,7 +1554,7 @@
               </StackPanel>
             </Border>
 
-            <!-- 跨三列：关于软件（v0.9.1）——赞助只是外链，不弹窗、不在应用内支付 -->
+            <!-- 跨三列：关于软件（v0.9.1，v0.9.7 加反馈入口）——外链都不弹窗、不在应用内支付 -->
             <Border Grid.Row="3" Grid.Column="0" Grid.ColumnSpan="3"
                     Style="{StaticResource Card}" VerticalAlignment="Top" Margin="0,16,0,0">
               <StackPanel>
@@ -1565,6 +1565,27 @@
                 </TextBlock>
                 <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="11" Margin="0,4,0,0">
                   <Run Text="项目主页：" /><Run Text="{Binding Settings.RepositoryUrl, Mode=OneWay}" />
+                </TextBlock>
+
+                <!-- v0.9.7：反馈入口。同样只是一个外链，不弹窗。 -->
+                <TextBlock Text="反馈问题" FontWeight="SemiBold" Margin="0,12,0,0" />
+                <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,4,0,0"
+                           Text="遇到能复现的问题、或想提功能建议，欢迎提 Issue —— 仓库里有模板，按提示填就行（会要求附版本号、复现步骤和判定依据）。" />
+                <WrapPanel Margin="0,10,0,0">
+                  <Button Content="反馈问题（GitHub Issue）" Padding="14,5"
+                          Command="{Binding Settings.OpenIssuesCommand}"
+                          ToolTip="用系统默认浏览器打开本项目的 Issues 页" />
+                  <Button Content="打开项目主页" Padding="14,5" Margin="8,0,0,0"
+                          Command="{Binding Settings.OpenRepositoryCommand}"
+                          ToolTip="用系统默认浏览器打开项目主页" />
+                  <TextBlock Text="{Binding Settings.LinkStatusText}" VerticalAlignment="Center"
+                             Margin="12,0,0,0" FontSize="12" TextWrapping="Wrap"
+                             Style="{StaticResource SecondaryText}"
+                             Visibility="{Binding Settings.LinkStatusText, Converter={StaticResource BoolToVisibility}}" />
+                </WrapPanel>
+                <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" FontSize="11" Margin="0,8,0,0">
+                  <Run Text="反馈地址：" /><Run Text="{Binding Settings.IssuesUrl, Mode=OneWay}" />
+                  <Run Text="（打不开时可手动复制到浏览器）" />
                 </TextBlock>
 
                 <Separator Margin="0,12,0,10" />

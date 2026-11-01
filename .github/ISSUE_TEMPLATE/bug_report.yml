@@ -1,0 +1,90 @@
+name: Bug 报告
+description: 报告一个可以复现的问题（崩溃、误报、界面异常、清理失败等）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **先看一眼这里**，能省掉一半来回：
+        - 本工具默认**不联网**，只在你勾选「启用联网」后才会检查特征库更新。
+        - 清理类操作都可还原：注册表先备份成 `.reg`，文件一律进**回收站**。
+        - 检出结果是**建议性**的，请结合「判定依据」自行判断。
+
+        > 请勿粘贴真实的个人信息（完整用户名、序列号、授权码）。路径里的用户名可以用 `<用户>` 代替。
+
+  - type: input
+    id: version
+    attributes:
+      label: 工具版本
+      description: 标题栏右侧显示的版本号，例如 v0.9.6
+      placeholder: v0.9.6
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Windows 版本与架构
+      description: 「设置 → 系统 → 关于」里的版本号；以及 64 位还是 32 位
+      placeholder: Windows 11 23H2 / 64 位
+    validations:
+      required: true
+
+  - type: dropdown
+    id: elevated
+    attributes:
+      label: 是否以管理员身份运行
+      description: 本工具清单要求提权（启动时会有 UAC）。若你是手动用普通权限启动的，部分数据源会不完整
+      options:
+        - 是，弹了 UAC 并点了「是」
+        - 否，用普通权限启动的
+        - 不确定
+    validations:
+      required: true
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 发生了什么
+      description: 现象 + 你期望的结果
+      placeholder: |
+        现象：点「扫描残留」后，列表是空的，但我知道 AppData 下还有残留。
+        期望：应该能扫出来。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 从启动程序开始，一步一步写；能稳定复现最好
+      placeholder: |
+        1. 打开程序（UAC 点是）
+        2. 切到「已安装软件」，点「刷新列表」
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 判定依据 / 日志 / 截图
+      description: |
+        最有用的是这三样（有多少给多少）：
+        1. 展开该条目后「判定依据」的截图或文字；
+        2. 「打开日志」按钮打开的那个日志目录里，最近一次的日志文件；
+        3. 导出 CSV（顶部「导出 CSV」）里对应那一行。
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我搜索过已有 issue，没有重复
+          required: true
+        - label: 我确认贴出来的内容里没有个人敏感信息
+          required: true
+        - label: 如果涉及「误报某个正规软件」，我已确认它不是我手动放进白名单的
+          required: false

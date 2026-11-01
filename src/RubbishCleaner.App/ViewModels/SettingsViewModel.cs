@@ -53,6 +53,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _ruleIsBlacklist;
     private string? _trustEditorStatusText;
     private string? _sponsorStatusText;
+    private string? _linkStatusText;
 
     /// <param name="updaterFactory">在线更新器工厂，默认 <see cref="TrustTableUpdater"/>。</param>
     /// <param name="backupStore">备份历史存储，默认 <see cref="BackupHistoryStore"/>。</param>
@@ -176,6 +177,8 @@ public sealed class SettingsViewModel : ObservableObject
         };
 
         OpenSponsorCommand = new RelayCommand(OpenSponsor);
+        OpenIssuesCommand = new RelayCommand(() => OpenLink(AppLinks.IssuesUrl, "问题反馈"));
+        OpenRepositoryCommand = new RelayCommand(() => OpenLink(AppLinks.RepositoryUrl, "项目主页"));
 
         ReloadTrustTable();
     }
@@ -270,6 +273,40 @@ public sealed class SettingsViewModel : ObservableObject
     {
         get => _sponsorStatusText;
         private set => SetProperty(ref _sponsorStatusText, value);
+    }
+
+    /// <summary>问题反馈地址（GitHub Issues）。</summary>
+    public string IssuesUrl => AppLinks.IssuesUrl;
+
+    /// <summary>打开项目主页 / Issue 页的即时反馈（不做弹窗）。</summary>
+    public string? LinkStatusText
+    {
+        get => _linkStatusText;
+        private set => SetProperty(ref _linkStatusText, value);
+    }
+
+    /// <summary>「反馈问题」按钮：用系统浏览器打开 Issues 页。</summary>
+    public ICommand OpenIssuesCommand { get; }
+
+    /// <summary>「打开项目主页」按钮。</summary>
+    public ICommand OpenRepositoryCommand { get; }
+
+    /// <summary>打开外链：只做一件事——交给系统浏览器；失败时把链接写进提示供手动复制。</summary>
+    private void OpenLink(string url, string what)
+    {
+        try
+        {
+            _openUrl(url);
+            ErrorText = null;
+            LinkStatusText = $"已在浏览器中打开{what}：{url}";
+            Log.Info($"已打开{what}：{url}");
+        }
+        catch (Exception ex)
+        {
+            LinkStatusText = null;
+            ErrorText = $"打开{what}失败，可手动复制链接：{url}";
+            Log.Warn($"打开{what}失败：{ex.Message}");
+        }
     }
 
     /// <summary>「赞助作者」按钮：用系统浏览器打开爱发电主页。</summary>
