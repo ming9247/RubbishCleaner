@@ -1,0 +1,40 @@
+﻿=== RubbishCleaner windows: 1 ===
+WINDOW [RubbishCleaner — 开机自启动检测与残留清理] pid=13500 cls=Window
+ControlType.Button | [最小化] | en=True | off=False
+ControlType.Button | [还原] | en=True | off=False
+ControlType.Button | [关闭] | en=True | off=False
+ControlType.Text | [RubbishCleaner] | en=True | off=False
+ControlType.Text | [v0.9.9] | en=True | off=False
+ControlType.Button | [开始扫描] | en=True | off=False
+ControlType.Text | [开始扫描] | en=True | off=False
+ControlType.Button | [停止] | en=False | off=False
+ControlType.Button | [导出 CSV] | en=True | off=False
+ControlType.Text | [导出 CSV] | en=True | off=False
+ControlType.Button | [导出 HTML] | en=True | off=False
+ControlType.Text | [导出 HTML] | en=True | off=False
+ControlType.Button | [打开日志] | en=True | off=False
+ControlType.Text | [打开日志] | en=True | off=False
+ControlType.TabItem | [启动项检测] | en=True | off=False
+ControlType.Text | [启动项检测] | en=True | off=False
+ControlType.TabItem | [已安装软件] | en=True | off=False
+ControlType.Text | [已安装软件] | en=True | off=False
+ControlType.TabItem | [残留扫描] | en=True | off=False
+ControlType.Text | [残留扫描] | en=True | off=False
+ControlType.TabItem | [一致性报告] | en=True | off=False
+ControlType.Text | [一致性报告] | en=True | off=False
+ControlType.TabItem | [备份历史] | en=True | off=False
+ControlType.Text | [备份历史] | en=True | off=False
+ControlType.Text | [注册表备份历史] | en=True | off=False
+ControlType.Text | [还没有备份文件（清理孤儿条目时会自动生成）] | en=True | off=False
+ControlType.Text | [这些备份来自「残留扫描」页的注册表孤儿清理。] | en=True | off=False
+ControlType.Button | [去「残留扫描」页 →] | en=True | off=False
+ControlType.Text | [去「残留扫描」页 →] | en=True | off=False
+ControlType.Button | [刷新] | en=True | off=False
+ControlType.Text | [回滚 = 把已删除的注册表键原样写回（reg import）。执行前会检查目标键是否已被重建：若已重建会拒绝，避免覆盖新内容。] | en=True | off=False
+ControlType.Text | [备份时间] | en=True | off=False
+ControlType.Text | [已清理的条目] | en=True | off=False
+ControlType.Text | [读取到 0 个备份（备份目录不存在：C:\Users\user\AppData\Local\RubbishCleaner\registry-backups）] | en=True | off=False
+ControlType.Button | [回滚选中的备份…] | en=False | off=False
+ControlType.Text | [回滚选中的备份…] | en=False | off=False
+ControlType.TabItem | [设置] | en=True | off=False
+ControlType.Text | [扫描完成，发现 2 条失效启动项（可自动清理 1 条）] | en=True | off=False

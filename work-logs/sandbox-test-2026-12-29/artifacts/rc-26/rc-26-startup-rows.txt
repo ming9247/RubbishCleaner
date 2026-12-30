@@ -1,0 +1,24 @@
+﻿y=162 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 疑似 | rc-23b-run | C:\Users\user\Downloads\sb\rc-23b-run.cmd | 计划任务 | （无签名） | 未运行 | 70 | 4/6 条规则命中 | 未收录 | ▾
+y=212 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 疑似 | 360tray | C:\Program Files (x86)\360\360Safe\safemon\360tray.exe | 注册表 Run（32 位兼容） | Beijing Qihu Technology Co. | 未运行 | 60 | 3/6 条规则命中 | 未收录 | ▾
+y=262 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 疑似 | wmpnscfg | C:\Program Files\Windows Media Player\wmpnscfg.exe | 计划任务 | （无签名） | 未运行 | 60 | 3/6 条规则命中 | 未收录 | ▾
+y=313 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | AppHostRegistrationVerifier | C:\WINDOWS\system32\AppHostRegistrationVerifier.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=363 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | appidcertstorecheck | C:\WINDOWS\system32\appidcertstorecheck.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=413 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | appidpolicyconverter | C:\WINDOWS\system32\appidpolicyconverter.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=463 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | bcdboot | C:\WINDOWS\system32\bcdboot.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=514 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | BthUdTask | BthUdTask.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=564 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | cleanmgr | C:\WINDOWS\system32\cleanmgr.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=614 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | ClipRenew | C:\WINDOWS\system32\ClipRenew.exe | 计划任务 | Microsoft Corporation | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=664 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | ClipUp | C:\WINDOWS\system32\ClipUp.exe | 计划任务 | Microsoft Corporation | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=715 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | cmd | C:\WINDOWS\system32\cmd.exe | 注册表 Run（当前用户）、计划任务 | Microsoft Windows（系统目录签名） | 运行中 | 40（已压制） | 3/7 条规则命中 | 白名单 | ▾
+y=765 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | compattelrunner | C:\WINDOWS\system32\compattelrunner.exe | 计划任务 | Microsoft Corporation | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=815 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | defrag | C:\WINDOWS\system32\defrag.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=865 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | devicecensus | C:\WINDOWS\system32\devicecensus.exe | 计划任务 | Microsoft Corporation | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=916 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | DFDWiz | C:\WINDOWS\system32\DFDWiz.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=966 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | directxdatabaseupdater | C:\WINDOWS\system32\directxdatabaseupdater.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=1016 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | disksnapshot | C:\WINDOWS\system32\disksnapshot.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=1066 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | dmclient | C:\WINDOWS\system32\dmclient.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=1117 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | drvinst | C:\WINDOWS\System32\drvinst.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=1167 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | dsregcmd | C:\WINDOWS\System32\dsregcmd.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=1217 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | dstokenclean | C:\WINDOWS\system32\dstokenclean.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=1267 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | dusmtask | C:\WINDOWS\System32\dusmtask.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾
+y=1318 name=[RubbishCleaner.App.ViewModels.SoftwareItemViewModel] :: 正常 | dxgiadaptercache | C:\WINDOWS\system32\dxgiadaptercache.exe | 计划任务 | Microsoft Windows（系统目录签名） | 未运行 | 40（已压制） | 3/6 条规则命中 | 白名单 | ▾

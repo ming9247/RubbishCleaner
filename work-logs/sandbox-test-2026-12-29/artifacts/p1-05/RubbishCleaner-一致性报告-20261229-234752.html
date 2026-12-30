@@ -1,0 +1,16 @@
+﻿<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>RubbishCleaner 系统一致性报告</title></head><body>
+<h1>系统一致性报告</h1>
+<p>生成时间：2026-12-29 23:47:52</p>
+<p>发现 1 个服务孤儿、1 处状态不一致（已检查 750 个服务、9 个已安装软件记录）。本页只读报告、永不自动清理，请按各条目的手动命令自行处置。（<b>本报告只读，RubbishCleaner 不会自动清理任何项目</b>）</p>
+<h2>服务 ImagePath 孤儿（1 条 / 检查 750 个服务）</h2>
+<table border="1" cellpadding="4" cellspacing="0">
+<tr><th>服务名</th><th>显示名</th><th>启动类型</th><th>状态</th><th>缺失路径</th><th>手动命令</th></tr>
+<tr><td>RCOrphanSvc</td><td>RC孤儿服务测试</td><td>手动(3)</td><td>已停止</td><td>C:\RCGhostSvc\ghostsvc.exe</td><td><code>sc delete RCOrphanSvc</code></td></tr>
+</table>
+<h2>文件与注册表状态不一致（1 条 / 检查 9 个软件）</h2>
+<table border="1" cellpadding="4" cellspacing="0">
+<tr><th>软件</th><th>产品码</th><th>类型</th><th>建议</th></tr>
+<tr><td>RC测试-非MSI卸载残留项</td><td></td><td>InstallLocationMissing</td><td>如果该软件仍在使用：重新安装一次即可让注册表与磁盘重新一致。&lt;br&gt;如果不再使用：先在「应用和功能」里正常卸载；若卸载报错，说明条目已失效，可按上面给出的注册表位置手动清理。</td></tr>
+</table>
+</body></html>

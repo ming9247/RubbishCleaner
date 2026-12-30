@@ -1,0 +1,5 @@
+﻿类型,名称,详情,状态/建议,证据
+服务孤儿,RCOrphanSvc,RC孤儿服务测试（手动(3)/已停止）,缺失: C:\RCGhostSvc\ghostsvc.exe,注册表 ImagePath 原值：C:\RCGhostSvc\ghostsvc.exe | 展开并剥离参数后的可执行文件：C:\RCGhostSvc\ghostsvc.exe | 该文件在磁盘上已不存在（文件存在性检查） | 启动类型：手动(3)；服务类型：Win32 服务 | 运行状态：已停止 | 本工具不会自动清理服务条目；如确认是残留，可手动执行：sc delete RCOrphanSvc
+状态不一致,RC测试-非MSI卸载残留项,InstallLocationMissing,如果该软件仍在使用：重新安装一次即可让注册表与磁盘重新一致。 如果不再使用：先在「应用和功能」里正常卸载；若卸载报错，说明条目已失效，可按上面给出的注册表位置手动清理。,条目记录的安装位置：C:\Program Files\RCMissingLoc | 该目录在磁盘上已不存在 | 注册表条目：HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RCNonMsiOrphan
+
+摘要,发现 1 个服务孤儿、1 处状态不一致（已检查 750 个服务、9 个已安装软件记录）。本页只读报告、永不自动清理，请按各条目的手动命令自行处置。

@@ -1,0 +1,89 @@
+﻿=== RubbishCleaner windows: 1 ===
+WINDOW [RubbishCleaner — 开机自启动检测与残留清理] pid=13500 cls=Window
+ControlType.Button | [最小化] | en=True | off=False
+ControlType.Button | [最大化] | en=True | off=False
+ControlType.Button | [关闭] | en=True | off=False
+ControlType.Text | [RubbishCleaner] | en=True | off=False
+ControlType.Text | [v0.9.9] | en=True | off=False
+ControlType.Button | [开始扫描] | en=True | off=False
+ControlType.Text | [开始扫描] | en=True | off=False
+ControlType.Button | [停止] | en=False | off=False
+ControlType.Button | [导出 CSV] | en=True | off=False
+ControlType.Text | [导出 CSV] | en=True | off=False
+ControlType.Button | [导出 HTML] | en=True | off=False
+ControlType.Text | [导出 HTML] | en=True | off=False
+ControlType.Button | [打开日志] | en=True | off=False
+ControlType.Text | [打开日志] | en=True | off=False
+ControlType.TabItem | [启动项检测] | en=True | off=False
+ControlType.Text | [启动项检测] | en=True | off=False
+ControlType.TabItem | [已安装软件] | en=True | off=False
+ControlType.Text | [已安装软件] | en=True | off=False
+ControlType.Button | [刷新列表] | en=True | off=False
+ControlType.Text | [刷新列表] | en=True | off=False
+ControlType.Text | [共 8 个软件（已过滤 33 个系统组件/无卸载命令项）] | en=True | off=False
+ControlType.Text | [360安全卫士] | en=True | off=False
+ControlType.Text | [C:\Program Files (x86)\360\360Safe\uninst.exe] | en=True | off=False
+ControlType.Text | [13.0.1.2006] | en=True | off=False
+ControlType.Text | [360安全中心] | en=True | off=False
+ControlType.Text | [所有用户] | en=True | off=False
+ControlType.Text | [32 位] | en=True | off=False
+ControlType.Text | [Copilot] | en=True | off=False
+ControlType.Text | ["C:\Program Files (x86)\Microsoft\Copilot\Application\159.0.4402.78\Installer\copilot_setup.exe" --uninstall --mscopilot] | en=True | off=False
+ControlType.Text | [159.0.4402.78] | en=True | off=False
+ControlType.Text | [Microsoft Corporation] | en=True | off=False
+ControlType.Text | [所有用户] | en=True | off=False
+ControlType.Text | [32 位] | en=True | off=False
+ControlType.Text | [1769.8 MB] | en=True | off=False
+ControlType.Text | [Microsoft Edge] | en=True | off=False
+ControlType.Text | ["C:\Program Files (x86)\Microsoft\Edge\Application\159.0.4402.78\Installer\setup.exe" --uninstall --msedge --channel=sta] | en=True | off=False
+ControlType.Text | [159.0.4402.78] | en=True | off=False
+ControlType.Text | [Microsoft Corporation] | en=True | off=False
+ControlType.Text | [所有用户] | en=True | off=False
+ControlType.Text | [32 位] | en=True | off=False
+ControlType.Text | [1769.8 MB] | en=True | off=False
+ControlType.Text | [Microsoft Edge WebView2 Runtime] | en=True | off=False
+ControlType.Text | ["C:\Program Files (x86)\Microsoft\EdgeWebView\Application\159.0.4402.78\Installer\setup.exe" --uninstall --msedgewebview] | en=True | off=False
+ControlType.Text | [159.0.4402.78] | en=True | off=False
+ControlType.Text | [Microsoft Corporation] | en=True | off=False
+ControlType.Text | [所有用户] | en=True | off=False
+ControlType.Text | [32 位] | en=True | off=False
+ControlType.Text | [2734.8 MB] | en=True | off=False
+ControlType.Text | [Microsoft OneDrive] | en=True | off=False
+ControlType.Text | ["C:\Users\user\AppData\Local\Microsoft\OneDrive\26.218.1108.0006\OneDriveSetup.exe" /uninstall] | en=True | off=False
+ControlType.Text | [26.218.1108.0006] | en=True | off=False
+ControlType.Text | [Microsoft Corporation] | en=True | off=False
+ControlType.Text | [当前用户] | en=True | off=False
+ControlType.Text | [64 位] | en=True | off=False
+ControlType.Text | [601.2 MB] | en=True | off=False
+ControlType.Text | [Microsoft Visual C++ 2015-2022 Redistributable (x64) - 14.36.32532] | en=True | off=False
+ControlType.Text | ["C:\ProgramData\Package Cache\{8bdfe669-9705-4184-9368-db9ce581e0e7}\VC_redist.x64.exe" /uninstall] | en=True | off=False
+ControlType.Text | [14.36.32532.0] | en=True | off=False
+ControlType.Text | [Microsoft Corporation] | en=True | off=False
+ControlType.Text | [所有用户] | en=True | off=False
+ControlType.Text | [32 位] | en=True | off=False
+ControlType.Text | [20.6 MB] | en=True | off=False
+ControlType.Text | [Microsoft Visual C++ 2015-2022 Redistributable (x86) - 14.36.32532] | en=True | off=False
+ControlType.Text | ["C:\ProgramData\Package Cache\{410c0ee1-00bb-41b6-9772-e12c2828b02f}\VC_redist.x86.exe" /uninstall] | en=True | off=False
+ControlType.Text | [14.36.32532.0] | en=True | off=False
+ControlType.Text | [Microsoft Corporation] | en=True | off=False
+ControlType.Text | [所有用户] | en=True | off=False
+ControlType.Text | [32 位] | en=True | off=False
+ControlType.Text | [18.0 MB] | en=True | off=False
+ControlType.Text | [VMware Tools] | en=True | off=False
+ControlType.Text | [MsiExec.exe /I{6070BE95-B84D-40FE-8ABD-C70B59F5A164}] | en=True | off=False
+ControlType.Text | [12.4.5.23787635] | en=True | off=False
+ControlType.Text | [VMware, Inc.] | en=True | off=False
+ControlType.Text | [所有用户] | en=True | off=False
+ControlType.Text | [64 位] | en=True | off=False
+ControlType.Text | [103.4 MB] | en=True | off=False
+ControlType.Text | [读取完成] | en=True | off=False
+ControlType.Button | [卸载选中的软件] | en=False | off=False
+ControlType.Text | [卸载选中的软件] | en=False | off=False
+ControlType.TabItem | [残留扫描] | en=True | off=False
+ControlType.Text | [残留扫描] | en=True | off=False
+ControlType.TabItem | [一致性报告] | en=True | off=False
+ControlType.Text | [一致性报告] | en=True | off=False
+ControlType.TabItem | [备份历史] | en=True | off=False
+ControlType.Text | [备份历史] | en=True | off=False
+ControlType.TabItem | [设置] | en=True | off=False
+ControlType.Text | [报告已导出：C:\Users\user\Desktop\RubbishCleaner-报告-20261230-014037.html] | en=True | off=False
