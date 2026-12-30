@@ -9,6 +9,7 @@ obj/
 *.sln.docstates
 .vs/
 publish/
+publish-*/
 dist/
 TestResults/
 *.trx
@@ -23,6 +24,7 @@ TestResults/
 # ---------- 本地运行产物 ----------
 logs/
 *.log
+*.out
 
 # ---------- 代码签名私钥（绝不入库）----------
 certs/

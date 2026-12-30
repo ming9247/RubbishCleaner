@@ -31,7 +31,7 @@ public partial class App : Application
     private void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
         Log.Error("UI 线程未处理异常", e.Exception);
-        MessageBox.Show(
+        DialogOwner.ShowMessageBox(
             $"程序遇到一个错误：{e.Exception.Message}\n\n详细信息已写入日志：\n{Log.Directory}",
             "RubbishCleaner",
             MessageBoxButton.OK,

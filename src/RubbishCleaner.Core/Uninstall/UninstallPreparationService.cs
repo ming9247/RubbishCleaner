@@ -95,7 +95,7 @@ public sealed class UninstallPreparationService
         catch (Exception ex)
         {
             // 最后一道防线：准备逻辑自身的意外错误也不能影响卸载主流程。
-            issues.Add($"卸载前准备发生异常：{ex.Message}");
+            issues.Add(UninstallErrorFormatter.FormatException(ex, "卸载前准备过程中断"));
         }
 
         return new UninstallPreparationResult(terminated, disabled, issues);
@@ -189,7 +189,7 @@ public sealed class UninstallPreparationService
         }
         catch (Exception ex)
         {
-            issues.Add($"枚举进程失败：{ex.Message}");
+            issues.Add(UninstallErrorFormatter.FormatException(ex, "枚举进程失败"));
             return;
         }
 

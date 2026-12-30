@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using RubbishCleaner.Common.Logging;
 using RubbishCleaner.Core.Models;
 
 namespace RubbishCleaner.Core.Trust;
@@ -49,6 +50,67 @@ public static class TrustTableLoader
             // 表文件损坏时退回空表，绝不能因此让扫描整体失败。
             return TrustTable.Empty;
         }
+    }
+
+    /// <summary>
+    /// 严格解析：JSON 损坏或根节点不是对象时抛 <see cref="JsonException"/>，供热重载识别坏文件。
+    /// </summary>
+    public static TrustTable ParseStrict(string json, string source = "custom")
+    {
+        var dto = JsonSerializer.Deserialize<TrustTableDto>(json, JsonOptions)
+            ?? throw new JsonException("特征库根节点为空");
+        return new TrustTable
+        {
+            Version = dto.Version <= 0 ? 1 : dto.Version,
+            Updated = dto.Updated,
+            Source = source,
+            Whitelist = Convert(dto.Whitelist),
+            Blacklist = Convert(dto.Blacklist),
+        };
+    }
+
+    /// <summary>
+    /// 创建每次调用都从磁盘读取的加载器（供每次扫描热重载）。
+    /// 用户层文件损坏或暂时不可读时保留上一份有效用户表并记警告；用户文件被正常删除时则清空该缓存。
+    /// </summary>
+    public static Func<TrustTable> CreateLiveLoader(string? appDirectoryTablePath = null, string? userTablePath = null)
+    {
+        TrustTable? lastGoodUserTable = null;
+        return () =>
+        {
+            var tables = new List<TrustTable> { BuiltInTrustTable.Create() };
+
+            var appTable = TryLoadFile(appDirectoryTablePath ?? DefaultAppTablePath());
+            if (appTable is not null)
+            {
+                tables.Add(appTable);
+            }
+
+            var resolvedUserPath = userTablePath ?? UserTablePath;
+            if (File.Exists(resolvedUserPath))
+            {
+                try
+                {
+                    var userTable = ParseStrict(File.ReadAllText(resolvedUserPath), resolvedUserPath);
+                    lastGoodUserTable = userTable;
+                    tables.Add(userTable);
+                }
+                catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
+                {
+                    Log.Warn($"用户层特征库读取失败，沿用上一份有效用户规则：{ex.Message}");
+                    if (lastGoodUserTable is not null)
+                    {
+                        tables.Add(lastGoodUserTable);
+                    }
+                }
+            }
+            else
+            {
+                lastGoodUserTable = null;
+            }
+
+            return Merge(tables);
+        };
     }
 
     /// <summary>从文件加载；文件不存在返回 null。</summary>

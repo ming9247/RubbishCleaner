@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
 namespace RubbishCleaner.Common.Win32;
@@ -84,16 +85,21 @@ internal static class AuthenticodeVerifier
 
             var action = WinTrustActionGenericVerifyV2;
             var status = WinVerifyTrust(IntPtr.Zero, ref action, trustDataPtr);
-
-            // 无论成功与否都必须关闭状态，否则会泄漏状态句柄。
-            CloseState(trustDataPtr);
-
-            if (status != 0)
+            try
             {
-                return new Result(false, null, "none");
-            }
+                if (status != 0)
+                {
+                    return new Result(false, null, "none");
+                }
 
-            return new Result(true, TryReadSubject(filePath), "embedded");
+                var subject = TryReadSubjectFromState(trustDataPtr) ?? TryReadSubject(filePath);
+                return new Result(true, subject, "embedded");
+            }
+            finally
+            {
+                // 无论成功与否都必须关闭状态，否则会泄漏状态句柄；且须在状态有效期内读取证书。
+                CloseState(trustDataPtr);
+            }
         }
         catch
         {
@@ -217,11 +223,21 @@ internal static class AuthenticodeVerifier
 
             var action = WinTrustActionGenericVerifyV2;
             var status = WinVerifyTrust(IntPtr.Zero, ref action, trustDataPtr);
-
-            CloseState(trustDataPtr);
+            string? subject = null;
+            try
+            {
+                if (status == 0)
+                {
+                    subject = TryReadSubjectFromState(trustDataPtr);
+                }
+            }
+            finally
+            {
+                CloseState(trustDataPtr);
+            }
 
             return status == 0
-                ? new Result(true, TryReadSubject(filePath), "catalog")
+                ? new Result(true, subject, "catalog")
                 : new Result(false, null, "none");
         }
         catch
@@ -252,7 +268,70 @@ internal static class AuthenticodeVerifier
         }
     }
 
-    /// <summary>用 X509 读取签名主体（仅内嵌签名有效；目录签名取不到主体，退回 null）。</summary>
+    /// <summary>
+    /// 从 <c>WinVerifyTrust</c> 成功后的已验证状态链提取签名证书主体。
+    /// 必须在 <c>CloseState</c> 之前调用；只拷贝 DER 字节，不释放原生证书上下文。
+    /// </summary>
+    private static string? TryReadSubjectFromState(IntPtr trustDataPtr)
+    {
+        try
+        {
+            if (trustDataPtr == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var trustData = Marshal.PtrToStructure<WinTrustData>(trustDataPtr);
+            if (trustData.hWVTStateData == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var provData = WTHelperProvDataFromStateData(trustData.hWVTStateData);
+            if (provData == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var signerPtr = WTHelperGetProvSignerFromChain(provData, 0, false, 0);
+            if (signerPtr == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var signer = Marshal.PtrToStructure<WTHelperSignerInfo>(signerPtr);
+            if (signer.cbStruct < 24 || signer.csCertChain == 0 || signer.csCertChain > 32
+                || signer.pasCertChain == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            // 链首（索引 0）即叶子签名证书；只取链首，不信任根证书。
+            var chainCert = Marshal.PtrToStructure<WTHelperProviderCert>(signer.pasCertChain);
+            if (chainCert.cbStruct < 16 || chainCert.cbStruct > 512 || chainCert.pCert == IntPtr.Zero)
+            {
+                return null;
+            }
+
+            var certContext = Marshal.PtrToStructure<CertContext>(chainCert.pCert);
+            if (certContext.pbCertEncoded == IntPtr.Zero || certContext.cbCertEncoded < 256 || certContext.cbCertEncoded > 65536)
+            {
+                return null;
+            }
+
+            var der = new byte[certContext.cbCertEncoded];
+            Marshal.Copy(certContext.pbCertEncoded, der, 0, der.Length);
+            using var certificate = new X509Certificate2(der);
+            return string.IsNullOrWhiteSpace(certificate.Subject) ? null : certificate.Subject;
+        }
+        catch
+        {
+            // 提取失败只影响 Subject 是否可展示，不能把已通过 WinVerifyTrust 的文件判成未签名。
+            return null;
+        }
+    }
+
+    /// <summary>用 X509 读取内嵌签名主体；目录签名的成员文件本身读不到主体，退回 null。</summary>
     private static string? TryReadSubject(string filePath)
     {
         try
@@ -344,8 +423,45 @@ internal static class AuthenticodeVerifier
         public string wszCatalogFile;
     }
 
+    // 实测 Win10/11 x64 wintrust.dll 返回 cbStruct=64、链首 CRYPT_PROVIDER_CERT cbStruct=88：
+    // csCertChain 在 12、pasCertChain 在 16、pCert 在 8（已用链 0 叶子/中间/根三级 Subject 顺序交叉验证）。
+    [StructLayout(LayoutKind.Explicit)]
+    private struct WTHelperSignerInfo
+    {
+        [FieldOffset(0)] public uint cbStruct;
+        [FieldOffset(12)] public uint csCertChain;
+        [FieldOffset(16)] public IntPtr pasCertChain;
+    }
+
+    [StructLayout(LayoutKind.Explicit)]
+    private struct WTHelperProviderCert
+    {
+        [FieldOffset(0)] public uint cbStruct;
+        [FieldOffset(8)] public IntPtr pCert;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct CertContext
+    {
+        public IntPtr dwCertEncodingType;
+        public IntPtr pbCertEncoded;
+        public uint cbCertEncoded;
+        public IntPtr pCertInfo;
+        public IntPtr hCertStore;
+    }
+
     [DllImport("wintrust.dll", ExactSpelling = true, PreserveSig = true, SetLastError = false)]
     private static extern uint WinVerifyTrust(IntPtr hwnd, ref Guid pgActionID, IntPtr pWVTData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperProvDataFromStateData(IntPtr hWVTStateData);
+
+    [DllImport("wintrust.dll", ExactSpelling = true)]
+    private static extern IntPtr WTHelperGetProvSignerFromChain(
+        IntPtr pProvData,
+        uint idxSigner,
+        [MarshalAs(UnmanagedType.Bool)] bool fCounterSigner,
+        uint idxCounterSigner);
 
     [DllImport("wintrust.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]

@@ -76,6 +76,9 @@ public sealed record UninstallResidueOptions
     /// <summary>用于"认领"判定的已安装软件列表（扫描时重新读注册表，通常就是刚卸载后的状态）。</summary>
     public IReadOnlyList<Models.InstalledApp> InstalledApps { get; init; } = [];
 
+    /// <summary>被过滤条目（SystemComponent / 无名称等）额外提供的认领路径证据。</summary>
+    public IReadOnlyList<string> AdditionalClaimPaths { get; init; } = [];
+
     /// <summary>
     /// 卸载后最多允许等待多久（秒）。
     ///

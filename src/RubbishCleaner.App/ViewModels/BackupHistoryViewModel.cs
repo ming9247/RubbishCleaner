@@ -89,7 +89,7 @@ public sealed class BackupHistoryViewModel : ObservableObject
     /// 默认实现要求用户显式点「确定」，取消即放弃。
     /// </summary>
     public Func<BackupHistoryItemViewModel, bool> ConfirmRollback { get; set; } = item =>
-        System.Windows.MessageBox.Show(
+        DialogOwner.ShowMessageBox(
             $"将把已删除的注册表键原样写回：\n\n{item.KeyPath}\n\n" +
             "执行前会检查目标键是否已被重建：若已重建会拒绝回滚。\n确定继续吗？",
             "确认回滚", System.Windows.MessageBoxButton.OKCancel,

@@ -140,4 +140,27 @@ public class XamlLayoutTests
 
         Assert.DoesNotContain(tab.Elements(), e => e.Name.LocalName == "ScrollViewer");
     }
+
+    [Fact]
+    public void GlobalTextBlockStyle_DoesNotOverrideForeground_AndWindowProvidesDefault()
+    {
+        var stylesPath = Path.Combine(AppContext.BaseDirectory, "Xaml", "Styles.xaml");
+        var styles = XDocument.Load(stylesPath);
+
+        var implicitTextBlock = styles.Root!
+            .Elements(Presentation + "Style")
+            .Single(e => (string?)e.Attribute("TargetType") == "TextBlock"
+                && !e.Attributes().Any(a => a.Name.LocalName == "Key"));
+
+        Assert.DoesNotContain(implicitTextBlock.Elements(Presentation + "Setter"),
+            s => (string?)s.Attribute("Property") == "Foreground");
+
+        var textBox = styles.Root.Elements(Presentation + "Style")
+            .Single(e => (string?)e.Attribute("TargetType") == "TextBox");
+        Assert.Contains(textBox.Elements(Presentation + "Setter"),
+            s => (string?)s.Attribute("Property") == "Foreground");
+
+        var window = LoadMainWindow().Root!;
+        Assert.False(string.IsNullOrWhiteSpace((string?)window.Attribute("Foreground")));
+    }
 }

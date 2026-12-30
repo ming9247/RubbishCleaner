@@ -33,4 +33,11 @@ public interface IUninstallResidueCoordinator
 
     /// <summary>删除某个软件的过期快照，避免无限增长。</summary>
     void PruneSnapshots(string softwareName);
+
+    /// <summary>联动被安全门禁跳过时，丢弃本次卸载前快照，避免污染下一次扫描。</summary>
+    void DiscardSnapshot(InstalledApp app)
+        => PruneSnapshots(app.DisplayName);
+
+    /// <summary>协调者主动跳过联动时的原因（供卸载汇总说明）。</summary>
+    string? LastSkipReason => null;
 }

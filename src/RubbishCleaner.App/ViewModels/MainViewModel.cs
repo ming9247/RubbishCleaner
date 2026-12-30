@@ -67,8 +67,8 @@ public sealed class MainViewModel : ObservableObject
     public MainViewModel(AppSettings? settings = null)
     {
         var trustTable = TrustTableLoader.Load();
-        _scanner = StartupScanner.CreateDefault(trustTable);
-        TrustTableInfo = trustTable.Source;
+        _scanner = StartupScanner.CreateDefault();
+        _trustTableInfo = trustTable.Source;
         IsElevated = _scanner.IsElevated;
         EnvironmentReport = EnvironmentProbe.ToReport(EnvironmentProbe.Capture());
 
@@ -76,6 +76,7 @@ public sealed class MainViewModel : ObservableObject
         // 设置页保存时会用自己那份旧快照把"引导已看过"的标记覆盖回去。
         _settings = settings ?? AppSettings.Load();
         Settings = new SettingsViewModel(settings: _settings);
+        Settings.TrustTableChanged += (_, table) => TrustTableInfo = table.Source;
         DismissOnboardingCommand = new RelayCommand(DismissOnboarding);
         ResetOnboardingCommand = new RelayCommand(ResetOnboarding);
 
@@ -177,18 +178,7 @@ public sealed class MainViewModel : ObservableObject
 
         // v0.3.1：卸载前自动快照、卸载后自动定向扫描，结果送到残留页。
         // 软件页与残留页互不知道对方，全部经由这里中转。
-        Apps.UseResidueCoordinator(new UninstallResidueCoordinator(
-            installedAppsProvider: () =>
-            {
-                var result = new RubbishCleaner.Core.Uninstall.InstalledAppEnumerator().Enumerate();
-                if (Apps.Apps.Count > 0)
-                {
-                    return (IReadOnlyList<RubbishCleaner.Core.Models.InstalledApp>)
-                        Apps.Apps.Select(a => a.App).ToList();
-                }
-
-                return result.Apps;
-            }));
+        Apps.UseResidueCoordinator(new UninstallResidueCoordinator());
         Apps.ResidueFound += OnResidueFound;
     }
 
@@ -232,7 +222,7 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>「卸载后发现残留」提示条的主文案：带着软件名和条数，用户不用来回切页。</summary>
     public string PendingResidueText => string.IsNullOrWhiteSpace(_pendingResidueName)
         ? "卸载后发现了残留，已送到「残留扫描」页"
-        : $"「{_pendingResidueName}」卸载后残留 {_pendingResidueCount} 项，已送到「残留扫描」页";
+        : $"「{_pendingResidueName}」卸载后剩余 {_pendingResidueCount} 项待清理，已送到「残留扫描」页";
 
     /// <summary>
     /// 当前页签（绑定 <c>MainTabs.SelectedIndex</c>）。
@@ -290,7 +280,7 @@ public sealed class MainViewModel : ObservableObject
     {
         Leftovers.ShowUninstallResidue(result);
         _pendingResidueName = result.SoftwareName;
-        _pendingResidueCount = result.Directories.Count + result.RemainingFiles.Count;
+        _pendingResidueCount = Leftovers.TotalCount;
         OnPropertyChanged(nameof(PendingResidueText));
         HasPendingResidueHint = true;
         Log.Info($"已把「{result.SoftwareName}」的卸载残留送到残留扫描页");
@@ -628,7 +618,13 @@ public sealed class MainViewModel : ObservableObject
 
     public bool IsElevated { get; }
 
-    public string TrustTableInfo { get; }
+    private string _trustTableInfo;
+
+    public string TrustTableInfo
+    {
+        get => _trustTableInfo;
+        private set => SetProperty(ref _trustTableInfo, value);
+    }
 
     // 表头文本。
     // 注意：不能写成 Content="{Binding XIndicator, StringFormat=等级 {0}}"——
@@ -747,6 +743,10 @@ public sealed class MainViewModel : ObservableObject
         try
         {
             var result = await _scanner.ScanAsync(progress, _cts.Token).ConfigureAwait(true);
+            if (_scanner.LastTrustTable is { } scannedTable)
+            {
+                TrustTableInfo = scannedTable.Source;
+            }
 
             foreach (var profile in result.Profiles)
             {
@@ -835,10 +835,26 @@ public sealed class MainViewModel : ObservableObject
         ApplySorting();
     }
 
+    public bool IsFilterAllActive => _filterLevel is null && !_filterOrphanOnly;
+    public bool IsFilterHighRiskActive => !_filterOrphanOnly && _filterLevel == RiskLevel.HighRisk;
+    public bool IsFilterSuspiciousActive => !_filterOrphanOnly && _filterLevel == RiskLevel.Suspicious;
+    public bool IsFilterNormalActive => !_filterOrphanOnly && _filterLevel == RiskLevel.Normal;
+    public bool IsOrphanFilterActive => _filterOrphanOnly;
+
+    private void NotifyFilterStateChanged()
+    {
+        OnPropertyChanged(nameof(IsFilterAllActive));
+        OnPropertyChanged(nameof(IsFilterHighRiskActive));
+        OnPropertyChanged(nameof(IsFilterSuspiciousActive));
+        OnPropertyChanged(nameof(IsFilterNormalActive));
+        OnPropertyChanged(nameof(IsOrphanFilterActive));
+    }
+
     private void ApplyFilter(RiskLevel? level)
     {
         _filterLevel = level;
         _filterOrphanOnly = false;
+        NotifyFilterStateChanged();
         RebuildFilteredList();
 
         StatusText = level is null
@@ -851,6 +867,7 @@ public sealed class MainViewModel : ObservableObject
     {
         _filterLevel = null;
         _filterOrphanOnly = true;
+        NotifyFilterStateChanged();
         RebuildFilteredList();
 
         StatusText = OrphanCount == 0
@@ -1129,29 +1146,31 @@ public sealed class MainViewModel : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(item);
 
-        // 1) 定位卸载目标。
-        IReadOnlyList<InstalledApp> installed;
-        try
+        // 1) 定位卸载目标（枚举与磁盘/注册表解析都在后台线程，避免卡 UI）。
+        var discovery = await Task.Run(() =>
         {
-            installed = InstalledAppsProvider() ?? [];
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"读取已安装软件失败（仍可尝试磁盘发现）：{ex.Message}");
-            installed = [];
-        }
+            IReadOnlyList<InstalledApp> installed;
+            try
+            {
+                installed = InstalledAppsProvider() ?? [];
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"读取已安装软件失败（仍可尝试磁盘发现）：{ex.Message}");
+                installed = [];
+            }
 
-        UninstallDiscovery discovery;
-        try
-        {
-            discovery = ResolveUninstallHandler(item.Profile, installed)
-                        ?? new UninstallDiscovery(null, "无法解析卸载目标");
-        }
-        catch (Exception ex)
-        {
-            Log.Warn($"解析卸载目标失败：{ex.Message}");
-            discovery = new UninstallDiscovery(null, $"解析卸载目标失败：{ex.Message}");
-        }
+            try
+            {
+                return ResolveUninstallHandler(item.Profile, installed)
+                       ?? new UninstallDiscovery(null, "无法解析卸载目标");
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"解析卸载目标失败：{ex}");
+                return new UninstallDiscovery(null, UninstallErrorFormatter.FormatException(ex, "解析卸载目标失败"));
+            }
+        }).ConfigureAwait(true);
 
         if (discovery.App is null)
         {
@@ -1184,7 +1203,7 @@ public sealed class MainViewModel : ObservableObject
         UninstallPreparationResult? preparation = null;
         try
         {
-            preparation = PrepareUninstallHandler(app);
+            preparation = await Task.Run(() => PrepareUninstallHandler(app)).ConfigureAwait(true);
         }
         catch (Exception ex)
         {
@@ -1201,7 +1220,7 @@ public sealed class MainViewModel : ObservableObject
         catch (Exception ex)
         {
             Log.Error("启动卸载程序失败", ex);
-            outcome = new UninstallOutcome(false, false, null, ex.Message, TimeSpan.Zero);
+            outcome = new UninstallOutcome(false, false, null, UninstallErrorFormatter.FormatException(ex, "启动卸载程序失败"), TimeSpan.Zero);
         }
 
         Log.Info($"扫描页卸载 {item.DisplayName}：Started={outcome.Started} Completed={outcome.Completed} "
@@ -1309,16 +1328,21 @@ public sealed class MainViewModel : ObservableObject
     private void ExportHtml() => Export(ReportFormat.Html);
 
     /// <summary>
-    /// 导出报告：生成交给 <see cref="ReportWriter"/>（可测试），
-    /// 这里只负责选目录、写文件与打开资源管理器（副作用留在 ViewModel）。
+    /// 导出报告：生成交给 <see cref="ReportWriter"/>，写文件到指定目录；
+    /// 不自动弹出资源管理器，导出结果只由状态文案反映。
     /// </summary>
     private void Export(ReportFormat format)
     {
+        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
+        ExportTo(desktop, format);
+    }
+
+    internal string? ExportTo(string directory, ReportFormat format)
+    {
         try
         {
-            var desktop = Environment.GetFolderPath(Environment.SpecialFolder.Desktop);
             var path = ReportWriter.WriteTo(
-                desktop,
+                directory,
                 Profiles.Select(p => p.Profile),
                 format,
                 CountsText,
@@ -1326,13 +1350,15 @@ public sealed class MainViewModel : ObservableObject
                 DateTime.Now);
 
             StatusText = $"报告已导出：{path}";
+            ErrorText = null;
             Log.Info($"导出报告：{path}");
-            System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
+            return path;
         }
         catch (Exception ex)
         {
             ErrorText = $"导出报告失败：{ex.Message}";
             Log.Error("导出报告失败", ex);
+            return null;
         }
     }
 
@@ -1341,9 +1367,9 @@ public sealed class MainViewModel : ObservableObject
     /// 否则任何清理测试都会卡在模态弹窗上。
     /// </summary>
     private static bool ConfirmWithMessageBox(string title, string message)
-        => MessageBox.Show(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Warning,
+        => DialogOwner.ShowMessageBox(message, title, MessageBoxButton.OKCancel, MessageBoxImage.Warning,
                MessageBoxResult.Cancel) == MessageBoxResult.OK;
 
     private static void NotifyWithMessageBox(string title, string message)
-        => MessageBox.Show(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
+        => DialogOwner.ShowMessageBox(message, title, MessageBoxButton.OK, MessageBoxImage.Information);
 }

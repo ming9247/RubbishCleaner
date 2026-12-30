@@ -72,7 +72,7 @@ public sealed class WindowsServiceSource : IStartupSource
                 var signature = context.Signatures.Verify(resolved.ExecutablePath);
 
                 // 微软签名的系统服务不进入列表（白名单兜底，减少用户噪声）。
-                if (signature?.IsMicrosoft == true)
+                if (IsExcludedMicrosoftService(signature))
                 {
                     continue;
                 }
@@ -119,6 +119,10 @@ public sealed class WindowsServiceSource : IStartupSource
 
         return Task.FromResult(new SourceResult(Kind, entries, degraded, error));
     }
+
+    /// <summary>微软服务排除判据：只看签名归属（含目录签名真实主体判定的微软），与文件所在目录无关。</summary>
+    internal static bool IsExcludedMicrosoftService(SignatureFacts? signature)
+        => signature?.IsMicrosoft == true;
 
     /// <summary>
     /// 规范化 ImagePath：

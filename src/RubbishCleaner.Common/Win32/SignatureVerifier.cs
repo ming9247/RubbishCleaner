@@ -63,8 +63,19 @@ public sealed class SignatureVerifier
                 var catalog = AuthenticodeVerifier.Verify(path);
                 if (catalog.IsValid)
                 {
-                    // 目录签名无法直接取到证书主体，因此用"是否位于 %SystemRoot%"作为微软归属判据。
-                    // 这是刻意的保守近似：非系统目录的文件即使有目录签名也不会被当成微软。
+                    // 主体取自 WinVerifyTrust 已验证链的签名证书，因此 SystemRoot 外的目录签名副本也能正确识别发行商。
+                    if (!string.IsNullOrWhiteSpace(catalog.Subject))
+                    {
+                        return new SignatureInfo(
+                            IsSigned: true,
+                            Subject: catalog.Subject,
+                            Issuer: null,
+                            IsMicrosoft: IsMicrosoftSubject(catalog.Subject),
+                            Error: null,
+                            Method: "catalog");
+                    }
+
+                    // 极少数情况验证通过但主体提取失败：仅 SystemRoot 内保守按微软兜底，外部不误加白。
                     var isMicrosoft = IsUnderSystemRoot(path);
                     return new SignatureInfo(
                         IsSigned: true,

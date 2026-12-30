@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using RubbishCleaner.Common.Logging;
 using RubbishCleaner.Core.Abstractions;
 using RubbishCleaner.Core.Cleanup;
 using RubbishCleaner.Core.Models;
@@ -18,6 +19,8 @@ public sealed class StartupScanner
     private readonly IProcessFactsProvider _processFacts;
     private readonly IShortcutIndex _shortcuts;
     private readonly TrustMatcher _trustMatcher;
+    private readonly Func<TrustTable>? _trustTableProvider;
+    private TrustMatcher? _lastGoodTrustMatcher;
     private readonly RiskScorer _scorer;
     private readonly IFileSignatureProvider _signatures;
 
@@ -27,21 +30,29 @@ public sealed class StartupScanner
         IShortcutIndex shortcuts,
         TrustMatcher trustMatcher,
         RiskScorer? scorer = null,
-        IFileSignatureProvider? signatures = null)
+        IFileSignatureProvider? signatures = null,
+        Func<TrustTable>? trustTableProvider = null)
     {
         _sources = sources;
         _processFacts = processFacts;
         _shortcuts = shortcuts;
         _trustMatcher = trustMatcher;
+        _trustTableProvider = trustTableProvider;
         _scorer = scorer ?? new RiskScorer();
         _signatures = signatures ?? new FileSignatureProvider();
     }
 
-    /// <summary>创建使用真实系统能力的默认扫描器。</summary>
-    public static StartupScanner CreateDefault(TrustTable? trustTable = null)
+    /// <summary>最近一次扫描使用的特征库（未走动态加载时为 null）。</summary>
+    public TrustTable? LastTrustTable { get; private set; }
+
+    /// <summary>
+    /// 创建使用真实系统能力的默认扫描器。
+    /// 显式传入 <paramref name="trustTable"/> 时固定使用那张表（测试场景）；
+    /// 不传时每次扫描热重载三层合并表。
+    /// </summary>
+    public static StartupScanner CreateDefault(TrustTable? trustTable = null, Func<TrustTable>? trustTableProvider = null)
     {
         var signatures = new FileSignatureProvider();
-        var table = trustTable ?? TrustTableLoader.Load();
 
         IStartupSource[] sources =
         [
@@ -54,13 +65,25 @@ public sealed class StartupScanner
             new Sources.ScheduledTaskSource(),
         ];
 
+        if (trustTable is not null)
+        {
+            return new StartupScanner(
+                sources,
+                new ProcessFactsProvider(),
+                new ShortcutIndex(),
+                new TrustMatcher(trustTable),
+                new RiskScorer(),
+                signatures);
+        }
+
         return new StartupScanner(
             sources,
             new ProcessFactsProvider(),
             new ShortcutIndex(),
-            new TrustMatcher(table),
+            new TrustMatcher(TrustTable.Empty),
             new RiskScorer(),
-            signatures);
+            signatures,
+            trustTableProvider ?? TrustTableLoader.CreateLiveLoader());
     }
 
     /// <summary>当前是否以管理员权限运行（决定计划任务等数据源是否完整）。</summary>
@@ -98,6 +121,8 @@ public sealed class StartupScanner
             .ToList();
 
         // 阶段 3：并发采集进程事实 + 确认表 + 评分
+        _processFacts.Refresh();
+        var trustMatcher = ResolveTrustMatcherForScan();
         var profiles = new ConcurrentBag<SoftwareProfile>();
         var completed = 0;
         var total = groups.Count;
@@ -111,7 +136,7 @@ public sealed class StartupScanner
         await Parallel.ForEachAsync(groups, parallelOptions, (group, ct) =>
         {
             ct.ThrowIfCancellationRequested();
-            var profile = BuildProfile(group.ToList());
+            var profile = BuildProfile(group.ToList(), trustMatcher);
             profiles.Add(profile);
 
             var done = Interlocked.Increment(ref completed);
@@ -171,7 +196,29 @@ public sealed class StartupScanner
         return results;
     }
 
-    private SoftwareProfile BuildProfile(List<StartupEntry> groupEntries)
+    private TrustMatcher ResolveTrustMatcherForScan()
+    {
+        if (_trustTableProvider is null)
+        {
+            return _trustMatcher;
+        }
+
+        try
+        {
+            var table = _trustTableProvider();
+            var matcher = new TrustMatcher(table);
+            _lastGoodTrustMatcher = matcher;
+            LastTrustTable = table;
+            return matcher;
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"特征库热重载失败，沿用上一份有效规则：{ex.Message}");
+            return _lastGoodTrustMatcher ?? _trustMatcher;
+        }
+    }
+
+    private SoftwareProfile BuildProfile(List<StartupEntry> groupEntries, TrustMatcher trustMatcher)
     {
         var first = groupEntries[0];
         var executablePath = groupEntries
@@ -186,7 +233,7 @@ public sealed class StartupScanner
         var hasDesktop = _shortcuts.HasDesktopShortcut(executablePath, displayName);
         var hasStartMenu = _shortcuts.HasStartMenuEntry(executablePath, displayName);
 
-        var trust = _trustMatcher.Match(
+        var trust = trustMatcher.Match(
             executablePath,
             processName,
             facts.SignerSubject,

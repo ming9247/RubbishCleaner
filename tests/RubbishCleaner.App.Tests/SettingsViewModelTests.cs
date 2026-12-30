@@ -130,8 +130,9 @@ public class SettingsViewModelTests
 
         var call = Assert.Single(store.CleanCalls);
         Assert.Equal(15, call);
-        Assert.Contains("保留 3 个", vm.UpdateStatusText);
-        Assert.Contains("2 个已移入回收站", vm.UpdateStatusText);
+        Assert.Contains("保留 3 个", vm.BackupCleanStatusText);
+        Assert.Contains("2 个已移入回收站", vm.BackupCleanStatusText);
+        Assert.DoesNotContain("保留 3 个", vm.UpdateStatusText);
     }
 
     [Fact]
@@ -148,7 +149,7 @@ public class SettingsViewModelTests
         await vm.CleanOldBackupsAsync();
 
         Assert.Empty(store.CleanCalls);
-        Assert.Contains("无需清理", vm.UpdateStatusText);
+        Assert.Contains("无需清理", vm.BackupCleanStatusText);
     }
 
     [Fact]
@@ -163,7 +164,8 @@ public class SettingsViewModelTests
         await vm.CleanOldBackupsAsync();
 
         Assert.Empty(store.CleanCalls);
-        Assert.Contains("正整数", vm.ErrorText);
+        Assert.Contains("正整数", vm.BackupCleanStatusText);
+        Assert.Null(vm.ErrorText);
     }
 
     [Fact]
@@ -189,7 +191,7 @@ public class SettingsViewModelTests
         await vm.CleanOldBackupsAsync();
 
         Assert.Empty(store.CleanCalls);
-        Assert.Contains("已取消", vm.UpdateStatusText);
+        Assert.Contains("已取消", vm.BackupCleanStatusText);
     }
 
     [Fact]
@@ -222,8 +224,10 @@ public class SettingsViewModelTests
         await vm.CleanOldBackupsAsync();
 
         Assert.Single(store.CleanCalls);
-        Assert.Contains("清理未完成", vm.UpdateStatusText);
-        Assert.Contains("orphan-a.reg", vm.UpdateStatusText);
+        Assert.Contains("清理未完成", vm.BackupCleanStatusText);
+        Assert.Contains("orphan-a.reg", vm.BackupCleanStatusText);
+        Assert.Contains("清理未完成：2 个文件移入回收站失败\n失败文件：orphan-a.reg；orphan-b.reg", vm.BackupCleanStatusText);
+        Assert.Equal("还没有检查过更新", vm.UpdateStatusText);
     }
 
     [Fact]

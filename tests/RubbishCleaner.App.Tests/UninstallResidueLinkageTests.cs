@@ -2,6 +2,7 @@ using System.IO;
 using RubbishCleaner.App.ViewModels;
 using RubbishCleaner.Core.Models;
 using RubbishCleaner.Core.Residue;
+using RubbishCleaner.Core.Uninstall;
 
 namespace RubbishCleaner.App.Tests;
 
@@ -47,6 +48,12 @@ public class UninstallResidueLinkageTests
 
         public bool ThrowOnScan { get; set; }
 
+        public int DiscardCalls { get; private set; }
+
+        public string? SkipReason { get; set; }
+
+        public string? LastSkipReason => SkipReason;
+
         public bool CaptureBefore(InstalledApp app)
         {
             CaptureCalls++;
@@ -70,6 +77,11 @@ public class UninstallResidueLinkageTests
 
         public void PruneSnapshots(string softwareName)
         {
+        }
+
+        public void DiscardSnapshot(InstalledApp app)
+        {
+            DiscardCalls++;
         }
     }
 
@@ -123,13 +135,6 @@ public class UninstallResidueLinkageTests
         vm.ResidueFound += (_, r) => received = r;
 
         coordinator.ResultToReturn = Result("有残留的软件", @"C:\RcFake\leftover.log");
-
-        // 通过反射触发私有方法：卸载流程本身需要真实卸载器，
-        // 而这里要验证的是"发现残留就抛事件"这个编排。
-        var method = typeof(AppsViewModel).GetMethod(
-            "ReportResidueAsync",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Assert.NotNull(method);
 
         InvokeReportResidue(vm, App("有残留的软件", @"C:\RcFake"));
 
@@ -245,16 +250,49 @@ public class UninstallResidueLinkageTests
         return (vm, coordinator);
     }
 
-    private static void InvokeReportResidue(AppsViewModel vm, InstalledApp app)
-    {
-        // ReportResidueAsync 是 private：用反射驱动它来验证"发现残留就抛事件"这个编排。
-        // (dynamic) 让编译器把返回值当动态类型处理，从而能调 GetAwaiter()——
-        // 直接 Invoke 拿到的是 object，编译期不知道它是 Task。
-        var method = typeof(AppsViewModel).GetMethod(
-            "ReportResidueAsync",
-            System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
-        Assert.NotNull(method);
+    private static void InvokeReportResidue(
+        AppsViewModel vm,
+        InstalledApp app,
+        UninstallOutcome? outcome = null)
+        => vm.ReportResidueAsync(app, outcome ?? new UninstallOutcome(true, true, 0, "ok", TimeSpan.Zero))
+            .GetAwaiter().GetResult();
 
-        ((dynamic)method!.Invoke(vm, [app])!).GetAwaiter().GetResult();
+    [Fact]
+    public async Task NotStartedAsync_SkipsScanAndReturnsChineseReason()
+    {
+        var (vm, coordinator) = Create();
+        var note = await vm.ReportResidueAsync(
+            App("取消软件", @"C:\RcFake\Cancel"),
+            new UninstallOutcome(false, false, null, "已取消", TimeSpan.Zero));
+
+        Assert.Equal(0, coordinator.ScanCalls);
+        Assert.Equal(1, coordinator.DiscardCalls);
+        Assert.Contains("卸载程序未启动", note);
+    }
+
+    [Fact]
+    public async Task TimedOut_SkipsScanAndDiscardsSnapshot()
+    {
+        var (vm, coordinator) = Create();
+        var note = await vm.ReportResidueAsync(
+            App("超时软件", @"C:\RcFake\Timeout"),
+            new UninstallOutcome(true, false, null, "超时", TimeSpan.FromMinutes(15)));
+
+        Assert.Equal(0, coordinator.ScanCalls);
+        Assert.Equal(1, coordinator.DiscardCalls);
+        Assert.Contains("尚未结束", note);
+    }
+
+    [Fact]
+    public async Task CoordinatorSkipReason_IsReturnedForSummary()
+    {
+        var (vm, coordinator) = Create();
+        coordinator.SkipReason = "软件仍在已安装软件列表中，未生成联动清理清单";
+
+        var note = await vm.ReportResidueAsync(
+            App("仍在列表", @"C:\RcFake\Still"),
+            new UninstallOutcome(true, true, 0, "ok", TimeSpan.FromSeconds(1)));
+
+        Assert.Contains("仍在已安装软件列表", note);
     }
 }

@@ -86,12 +86,15 @@ public sealed class UninstallExecutor
             // 用户取消 UAC 时是 1223
             var message = ex.NativeErrorCode == 1223
                 ? "已取消（UAC 被拒绝）"
-                : $"启动卸载程序失败：{ex.Message}";
+                : UninstallErrorFormatter.FormatException(ex, "启动卸载程序失败");
             return new UninstallOutcome(false, false, null, message, DateTimeOffset.Now - startedAt);
         }
         catch (Exception ex)
         {
-            return new UninstallOutcome(false, false, null, $"执行卸载失败：{ex.Message}", DateTimeOffset.Now - startedAt);
+            return new UninstallOutcome(
+                false, false, null,
+                UninstallErrorFormatter.FormatException(ex, "执行卸载失败"),
+                DateTimeOffset.Now - startedAt);
         }
     }
 

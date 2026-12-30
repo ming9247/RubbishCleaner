@@ -13,13 +13,45 @@ namespace RubbishCleaner.Core.Detection;
 public sealed class ProcessFactsProvider : IProcessFactsProvider
 {
     private readonly SignatureVerifier _verifier;
-    private readonly Lazy<ProcessSnapshot> _snapshot;
+    private readonly Func<ProcessSnapshot> _snapshotCapture;
+    private readonly object _snapshotGate = new();
+    private ProcessSnapshot? _snapshot;
 
     public ProcessFactsProvider(SignatureVerifier? verifier = null)
+        : this(verifier, ProcessSnapshot.Capture)
+    {
+    }
+
+    internal ProcessFactsProvider(SignatureVerifier? verifier, Func<ProcessSnapshot> snapshotCapture)
     {
         _verifier = verifier ?? new SignatureVerifier();
-        // 延迟到首次访问才枚举，避免只做文件校验时浪费一次全量进程遍历。
-        _snapshot = new Lazy<ProcessSnapshot>(ProcessSnapshot.Capture, isThreadSafe: true);
+        _snapshotCapture = snapshotCapture;
+    }
+
+    public void Refresh()
+    {
+        var captured = _snapshotCapture();
+        lock (_snapshotGate)
+        {
+            _snapshot = captured;
+        }
+    }
+
+    private ProcessSnapshot CurrentSnapshot
+    {
+        get
+        {
+            var snapshot = Volatile.Read(ref _snapshot);
+            if (snapshot is not null)
+            {
+                return snapshot;
+            }
+
+            lock (_snapshotGate)
+            {
+                return _snapshot ??= _snapshotCapture();
+            }
+        }
     }
 
     public bool IsElevated => PrivilegeHelper.IsElevated;
@@ -42,7 +74,7 @@ public sealed class ProcessFactsProvider : IProcessFactsProvider
             };
         }
 
-        var snapshot = _snapshot.Value;
+        var snapshot = CurrentSnapshot;
         if (!snapshot.ByPath.TryGetValue(executablePath, out var info))
         {
             // 进程未运行：用文件版本信息里的原始名称（而非文件路径），
@@ -117,7 +149,7 @@ public sealed class ProcessFactsProvider : IProcessFactsProvider
     }
 
     /// <summary>一次性的进程 + 窗口快照。</summary>
-    private sealed class ProcessSnapshot
+    internal sealed class ProcessSnapshot
     {
         public required Dictionary<string, WindowEntry> ByPath { get; init; }
 

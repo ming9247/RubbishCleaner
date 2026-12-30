@@ -74,12 +74,18 @@ public sealed class UninstallResidueScanner
             ? installLocation!.TrimEnd(Path.DirectorySeparatorChar)
             : null;
 
+        var claims = PathClaimGuard.BuildClaims(options.InstalledApps);
+        foreach (var extra in options.AdditionalClaimPaths)
+        {
+            PathClaimGuard.AddClaim(claims, extra);
+        }
+
         if (!hasInstallLocation)
         {
             var nameOnly = new List<LeftoverItem>();
             progress?.Report(new LeftoverScanProgress("正在常见位置查找同名目录…"));
             await AppendNameMatchedDirectoriesAsync(
-                    nameOnly, snapshot, options, installRoot: null, progress, cancellationToken)
+                    nameOnly, snapshot, options, installRoot: null, claims, progress, cancellationToken)
                 .ConfigureAwait(false);
 
             return new UninstallResidueResult
@@ -91,6 +97,8 @@ public sealed class UninstallResidueScanner
                 SnapshotCount = snapshot.Entries.Count,
             };
         }
+
+        var rootClaimed = PathClaimGuard.IsClaimed(root!, claims);
 
         // ---------- 第 1 步：安装目录里哪些文件还在 ----------
         progress?.Report(new LeftoverScanProgress("正在核对卸载前的文件…"));
@@ -121,7 +129,10 @@ public sealed class UninstallResidueScanner
 
             if (exists)
             {
-                remaining.Add(absolute);
+                if (!rootClaimed)
+                {
+                    remaining.Add(absolute);
+                }
             }
             else
             {
@@ -133,7 +144,7 @@ public sealed class UninstallResidueScanner
         progress?.Report(new LeftoverScanProgress("正在检查安装目录是否被删除…"));
         var directories = new List<LeftoverItem>();
 
-        if (_environment.DirectoryExists(root!))
+        if (!rootClaimed && _environment.DirectoryExists(root!))
         {
             directories.Add(BuildInstallDirectoryItem(root!, snapshot));
         }
@@ -141,7 +152,7 @@ public sealed class UninstallResidueScanner
         // ---------- 第 3 步：按软件名扫常见数据位置 ----------
         progress?.Report(new LeftoverScanProgress("正在常见位置查找同名目录…"));
         await AppendNameMatchedDirectoriesAsync(
-                directories, snapshot, options, root, progress, cancellationToken)
+                directories, snapshot, options, root, claims, progress, cancellationToken)
             .ConfigureAwait(false);
 
         // 去重：第 2 步与第 3 步可能命中同一个目录（例如软件就装在 %AppData% 下）。
@@ -234,6 +245,7 @@ public sealed class UninstallResidueScanner
         UninstallSnapshot snapshot,
         UninstallResidueOptions options,
         string? installRoot,
+        ISet<string> claims,
         IProgress<LeftoverScanProgress>? progress,
         CancellationToken cancellationToken)
     {
@@ -310,7 +322,7 @@ public sealed class UninstallResidueScanner
 
                 // 已被现存的已安装软件认领 → 不是残留（用户可能又装回去了，或另一产品共用该目录）。
                 // 以前 Evidence 里写着"没有任何条目认领"，但代码其实没查——现在真的查了（v0.9.6）。
-                if (IsClaimedByInstalledApp(child, options.InstalledApps))
+                if (PathClaimGuard.IsClaimed(child, claims))
                 {
                     continue;
                 }
@@ -341,40 +353,6 @@ public sealed class UninstallResidueScanner
         }
 
         await Task.CompletedTask.ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// 该目录是否被某个<b>当前还装着</b>的软件认领（按其 <c>InstallLocation</c> 比较）。
-    ///
-    /// <para>只做"相等或位于其下"的判断：宁可多认领（少报一条），也不要把在用的目录报成残留。</para>
-    /// </summary>
-    private static bool IsClaimedByInstalledApp(
-        string candidate, IReadOnlyList<Models.InstalledApp> installedApps)
-    {
-        if (installedApps.Count == 0)
-        {
-            return false;
-        }
-
-        var normalized = candidate.TrimEnd(Path.DirectorySeparatorChar);
-
-        foreach (var app in installedApps)
-        {
-            var location = app.InstallLocation?.Trim().Trim('"');
-            if (string.IsNullOrWhiteSpace(location))
-            {
-                continue;
-            }
-
-            var claimed = location!.TrimEnd(Path.DirectorySeparatorChar);
-            if (string.Equals(normalized, claimed, StringComparison.OrdinalIgnoreCase)
-                || normalized.StartsWith(claimed + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /// <summary>

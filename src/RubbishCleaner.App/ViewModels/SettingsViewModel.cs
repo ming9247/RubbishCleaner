@@ -42,6 +42,7 @@ public sealed class SettingsViewModel : ObservableObject
     private bool _enableNetworking;
     private string _keepBackupCountText = "30";
     private string _updateStatusText = "还没有检查过更新";
+    private string _backupCleanStatusText = string.Empty;
     private bool _isBusy;
     private string? _errorText;
 
@@ -54,6 +55,9 @@ public sealed class SettingsViewModel : ObservableObject
     private string? _trustEditorStatusText;
     private string? _sponsorStatusText;
     private string? _linkStatusText;
+
+    /// <summary>用户层特征库更新或离线编辑成功后触发，参数为最新合并表。</summary>
+    public event EventHandler<TrustTable>? TrustTableChanged;
 
     /// <param name="updaterFactory">在线更新器工厂，默认 <see cref="TrustTableUpdater"/>。</param>
     /// <param name="backupStore">备份历史存储，默认 <see cref="BackupHistoryStore"/>。</param>
@@ -218,6 +222,13 @@ public sealed class SettingsViewModel : ObservableObject
         private set => SetProperty(ref _updateStatusText, value);
     }
 
+    /// <summary>备份维护卡片自己的结果提示，避免串到「特征库在线更新」卡片下。</summary>
+    public string BackupCleanStatusText
+    {
+        get => _backupCleanStatusText;
+        private set => SetProperty(ref _backupCleanStatusText, value);
+    }
+
     public bool IsBusy
     {
         get => _isBusy;
@@ -250,8 +261,8 @@ public sealed class SettingsViewModel : ObservableObject
     /// 默认 MessageBox，测试可替换。参数是"将要移入回收站的文件数"。
     /// </summary>
     public Func<int, bool> ConfirmCleanOldBackups { get; set; } = count =>
-        System.Windows.MessageBox.Show(
-            $"将把 {count} 个较早的备份移入回收站（不直接删除，可从回收站还原）。\n确定继续吗？",
+        DialogOwner.ShowMessageBox(
+            $"将把 {count} 个较早的注册表孤儿备份移入回收站（不直接删除，可从回收站还原）。\n确定继续吗？",
             "确认清理旧备份", System.Windows.MessageBoxButton.OKCancel,
             System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel)
         == System.Windows.MessageBoxResult.OK;
@@ -587,6 +598,7 @@ public sealed class SettingsViewModel : ObservableObject
             ReloadTrustTable();
             ErrorText = null;
             TrustEditorStatusText = successMessage;
+            TrustTableChanged?.Invoke(this, _trustSnapshot.Merged);
             return;
         }
 
@@ -608,7 +620,7 @@ public sealed class SettingsViewModel : ObservableObject
             CheckFileExists = true,
         };
 
-        return dialog.ShowDialog() == true ? dialog.FileName : null;
+        return DialogOwner.ShowDialog(dialog) == true ? dialog.FileName : null;
     }
 
     private static string? DefaultPickExportFilePath(string defaultName)
@@ -623,7 +635,7 @@ public sealed class SettingsViewModel : ObservableObject
             OverwritePrompt = true,
         };
 
-        return dialog.ShowDialog() == true ? dialog.FileName : null;
+        return DialogOwner.ShowDialog(dialog) == true ? dialog.FileName : null;
     }
 
     /// <summary>解析保留数量；非法输入返回 null 并写错误提示。</summary>
@@ -631,7 +643,7 @@ public sealed class SettingsViewModel : ObservableObject
     {
         if (!int.TryParse(KeepBackupCountText.Trim(), out var count) || count < 1)
         {
-            ErrorText = "备份保留数量必须是正整数。";
+            BackupCleanStatusText = "备份保留数量必须是正整数。";
             return null;
         }
 
@@ -721,8 +733,7 @@ public sealed class SettingsViewModel : ObservableObject
 
             if (result.Success)
             {
-                Log.Info($"特征库已更新：v{result.OldVersion} → v{result.NewVersion}");
-                UpdateStatusText = $"更新完成：v{result.OldVersion} → v{result.NewVersion}。重启应用后生效。";
+                ApplyUpdateSuccess(result);
             }
             else
             {
@@ -734,6 +745,14 @@ public sealed class SettingsViewModel : ObservableObject
         {
             IsBusy = false;
         }
+    }
+
+    internal void ApplyUpdateSuccess(UpdateResult result)
+    {
+        Log.Info($"特征库已更新：v{result.OldVersion} → v{result.NewVersion}");
+        UpdateStatusText = $"更新完成：v{result.OldVersion} → v{result.NewVersion}。已立即生效，下次扫描自动使用。";
+        ReloadTrustTable();
+        TrustTableChanged?.Invoke(this, _trustSnapshot.Merged);
     }
 
     /// <summary>
@@ -753,8 +772,7 @@ public sealed class SettingsViewModel : ObservableObject
         }
 
         IsBusy = true;
-        ErrorText = null;
-        UpdateStatusText = "正在统计备份…";
+        BackupCleanStatusText = "正在统计备份…";
         try
         {
             // 先统计有多少个会被移走，让确认框有依据；没有多余备份就直接结束。
@@ -762,23 +780,23 @@ public sealed class SettingsViewModel : ObservableObject
             var extra = Math.Max(0, list.Entries.Count - keepCount.Value);
             if (extra == 0)
             {
-                UpdateStatusText = $"备份共 {list.Entries.Count} 个，未超过保留数量 {keepCount.Value}，无需清理。";
+                BackupCleanStatusText = $"备份共 {list.Entries.Count} 个，未超过保留数量 {keepCount.Value}，无需清理。";
                 return;
             }
 
             if (!ConfirmCleanOldBackups(extra))
             {
-                UpdateStatusText = "已取消清理。";
+                BackupCleanStatusText = "已取消清理。";
                 return;
             }
 
-            UpdateStatusText = $"正在清理，保留最新 {keepCount.Value} 个…";
+            BackupCleanStatusText = $"正在清理，保留最新 {keepCount.Value} 个…";
             var result = await _backupStore.CleanOldBackupsAsync(keepCount.Value).ConfigureAwait(true);
 
             if (result.Success)
             {
                 Log.Info($"旧备份清理完成：保留 {result.KeptBackups}，移入回收站 {result.RemovedBackups}");
-                UpdateStatusText = $"清理完成：保留 {result.KeptBackups} 个，{result.RemovedBackups} 个已移入回收站。";
+                BackupCleanStatusText = $"清理完成：保留 {result.KeptBackups} 个，{result.RemovedBackups} 个已移入回收站。";
             }
             else
             {
@@ -786,7 +804,9 @@ public sealed class SettingsViewModel : ObservableObject
                     ? "失败文件：" + string.Join("；", result.FailedFiles)
                     : string.Empty;
                 Log.Warn($"旧备份清理未完成：{result.Message}");
-                UpdateStatusText = $"清理未完成：{result.Message}{failed}";
+                BackupCleanStatusText = string.IsNullOrEmpty(failed)
+                    ? $"清理未完成：{result.Message}"
+                    : $"清理未完成：{result.Message}\n{failed}";
             }
         }
         finally

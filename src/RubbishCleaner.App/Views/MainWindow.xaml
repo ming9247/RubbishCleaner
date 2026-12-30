@@ -9,7 +9,8 @@
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BackgroundBrush}"
         Icon="/app.ico"
-        FontFamily="Microsoft YaHei UI, Segoe UI">
+        FontFamily="Microsoft YaHei UI, Segoe UI"
+        Foreground="{StaticResource TextPrimaryBrush}">
 
   <Window.Resources>
     <!-- 可点击的排序列头：显示列名 + 当前排序方向箭头 -->
@@ -217,7 +218,7 @@
                <!-- v0.9.8：扫描页软件行直接卸载（360 等在已安装软件页扫不到，但启动项里看得见）。 -->
                <WrapPanel Margin="0,10,0,0">
                  <Button Content="卸载此软件" Padding="10,4"
-                         Background="#FDECEC" BorderBrush="#E8B4B4" Foreground="#B42318"
+                         Style="{StaticResource DangerButton}"
                          Command="{Binding DataContext.UninstallFromScanCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                          CommandParameter="{Binding}"
                          ToolTip="先结束该软件的相关进程并禁用其计划任务，再启动它自带的卸载程序；不会强制删除任何文件" />
@@ -246,6 +247,77 @@
         </Trigger>
       </DataTemplate.Triggers>
     </DataTemplate>
+    <!-- 左侧筛选按钮的当前选中态 -->
+    <Style x:Key="FilterAllButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsFilterAllActive}" Value="True">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="FilterHighButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsFilterHighRiskActive}" Value="True">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="FilterSuspButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsFilterSuspiciousActive}" Value="True">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="FilterNormalButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsFilterNormalActive}" Value="True">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="OrphanFilterButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding IsOrphanFilterActive}" Value="True">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="LeftoverAllFilterButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Leftovers.ShowOnlyCleanable}" Value="False">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="LeftoverCleanableFilterButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Leftovers.ShowOnlyCleanable}" Value="True">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
   </Window.Resources>
 
   <Grid>
@@ -278,7 +350,7 @@
           <Button Content="停止" Command="{Binding CancelCommand}" />
           <Button Content="导出 CSV" Command="{Binding ExportCsvCommand}" ToolTip="可用 Excel 打开筛选统计" />
           <Button Content="导出 HTML" Command="{Binding ExportHtmlCommand}" ToolTip="可直接查看或分享的报告" />
-          <Button Content="打开日志" Command="{Binding OpenLogFolderCommand}" />
+          <Button Content="打开日志" Margin="0" Command="{Binding OpenLogFolderCommand}" />
         </StackPanel>
       </Grid>
     </Border>
@@ -314,21 +386,22 @@
       <Border Grid.Column="0" Style="{StaticResource Card}" VerticalAlignment="Top">
         <StackPanel>
           <TextBlock Text="分类" FontWeight="SemiBold" Margin="0,0,0,8" />
-          <Button Content="全部" HorizontalContentAlignment="Left" Command="{Binding ShowAllCommand}" />
-          <Button Content="高风险" HorizontalContentAlignment="Left" Command="{Binding ShowHighRiskCommand}" />
-          <Button Content="疑似" HorizontalContentAlignment="Left" Command="{Binding ShowSuspiciousCommand}" />
-          <Button Content="正常" HorizontalContentAlignment="Left" Command="{Binding ShowNormalCommand}" />
+          <Button Content="全部" Style="{StaticResource FilterAllButton}" Command="{Binding ShowAllCommand}" />
+          <Button Content="高风险" Style="{StaticResource FilterHighButton}" Command="{Binding ShowHighRiskCommand}" />
+          <Button Content="疑似" Style="{StaticResource FilterSuspButton}" Command="{Binding ShowSuspiciousCommand}" />
+          <Button Content="正常" Style="{StaticResource FilterNormalButton}" Command="{Binding ShowNormalCommand}" />
 
-          <Separator Margin="0,12" />
+          <Separator Margin="0,6,0,12" />
 
           <TextBlock Text="清理" FontWeight="SemiBold" Margin="0,0,0,8" />
-          <Button HorizontalContentAlignment="Left" Command="{Binding ShowOrphanCommand}"
+          <Button Command="{Binding ShowOrphanCommand}"
+                  Style="{StaticResource OrphanFilterButton}"
                   Content="{Binding OrphanFilterText}"
                   ToolTip="启动项指向的文件已不存在（卸载/升级残留），可以安全清理" />
 
-          <Button HorizontalContentAlignment="Center" Margin="0,6,0,0"
+          <Button HorizontalContentAlignment="Center" Margin="0,0,0,6"
+                  Style="{StaticResource DangerButton}"
                   Command="{Binding CleanOrphansCommand}"
-                  Background="#FDECEC" BorderBrush="#E8B4B4" Foreground="#B42318"
                   ToolTip="先备份为 .reg 文件，再删除这些失效的注册表启动项（只删值，不删键）">
             <Button.ContentTemplate>
               <DataTemplate>
@@ -341,7 +414,7 @@
             </Button.Content>
           </Button>
 
-          <Button HorizontalContentAlignment="Center" Margin="0,6,0,0"
+          <Button Style="{StaticResource SidebarButton}"
                   Content="打开备份目录"
                   Command="{Binding OpenBackupFolderCommand}"
                   ToolTip="每次清理前都会自动备份，双击 .reg 文件即可还原" />
@@ -635,7 +708,7 @@
                 </StackPanel>
 
                 <Button Grid.Column="1" Content="{Binding Apps.UninstallButtonText}"
-                        Background="#FDECEC" BorderBrush="#E8B4B4" Foreground="#B42318"
+                        Style="{StaticResource DangerButton}" Margin="0"
                         Command="{Binding Apps.UninstallCommand}"
                         ToolTip="调用选中的软件自带的卸载程序（多选时按顺序逐个执行，等上一个结束再启动下一个）；不会强制删除任何文件" />
               </Grid>
@@ -657,48 +730,49 @@
           <Border Grid.Column="0" Style="{StaticResource Card}" VerticalAlignment="Top">
             <StackPanel>
               <Button Content="扫描残留" Style="{StaticResource PrimaryButton}"
-                      HorizontalContentAlignment="Center"
+                      HorizontalContentAlignment="Center" Margin="0,0,0,8"
                       Command="{Binding Leftovers.ScanCommand}"
                       ToolTip="查找已卸载软件留下的目录（只读，不会改动任何文件）" />
 
-              <Button HorizontalContentAlignment="Center" Margin="0,8,0,0"
+              <Button HorizontalContentAlignment="Center" Margin="0,0,0,6"
+                      Style="{StaticResource DangerButton}"
                       Command="{Binding Leftovers.CleanCommand}"
-                      Background="#FDECEC" BorderBrush="#E8B4B4" Foreground="#B42318"
                       ToolTip="只把目录移入回收站，随时可以还原；绝不永久删除">
                 <Button.Content>
                   <Binding Path="Leftovers.CleanButtonText" />
                 </Button.Content>
               </Button>
 
-              <Separator Margin="0,12" />
+              <Separator Margin="0,6,0,12" />
 
               <!-- v0.4：注册表孤儿条目（与文件残留分开，判据完全不同） -->
               <TextBlock Text="注册表" FontWeight="SemiBold" Margin="0,0,0,6" />
               <Button Content="扫描注册表残留" HorizontalContentAlignment="Center"
+                      Margin="0,0,0,6"
                       Command="{Binding Leftovers.ScanRegistryCommand}"
                       ToolTip="查找「应用和功能」里点卸载会报错的孤儿条目（只读）" />
 
-              <Button HorizontalContentAlignment="Center" Margin="0,6,0,0"
+              <Button HorizontalContentAlignment="Center" Margin="0,0,0,6"
+                      Style="{StaticResource DangerButton}"
                       Command="{Binding Leftovers.CleanRegistryCommand}"
-                      Background="#FDECEC" BorderBrush="#E8B4B4" Foreground="#B42318"
                       ToolTip="删除前自动导出 .reg 备份，双击即可还原">
                 <Button.Content>
                   <Binding Path="Leftovers.RegistryButtonText" />
                 </Button.Content>
               </Button>
 
-              <TextBlock Margin="0,6,0,0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
+              <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
                          TextWrapping="Wrap"
                          Text="仅清理 Windows Installer 已确认不存在的条目；有 .reg 备份可还原。" />
 
-              <Separator Margin="0,12" />
+              <Separator Margin="0,6,0,12" />
 
               <TextBlock Text="筛选" FontWeight="SemiBold" Margin="0,0,0,8" />
-              <Button Content="全部残留" HorizontalContentAlignment="Left" Command="{Binding Leftovers.ShowAllCommand}" />
-              <Button Content="只看可清理" HorizontalContentAlignment="Left" Command="{Binding Leftovers.ShowCleanableCommand}"
+              <Button Content="全部残留" Style="{StaticResource LeftoverAllFilterButton}" Command="{Binding Leftovers.ShowAllCommand}" />
+              <Button Content="只看可清理" Style="{StaticResource LeftoverCleanableFilterButton}" Command="{Binding Leftovers.ShowCleanableCommand}"
                       ToolTip="排除被安全闸门拦下的项（例如位于系统保护路径）" />
 
-              <TextBox Margin="0,8,0,0" Padding="6,5" VerticalContentAlignment="Center"
+              <TextBox Margin="0,4,0,0" Padding="6,5" VerticalContentAlignment="Center"
                        Text="{Binding Leftovers.FilterText, UpdateSourceTrigger=PropertyChanged}"
                        ToolTip="按路径或软件名筛选" />
               <Button Content="清空筛选" Style="{StaticResource LinkButton}" HorizontalAlignment="Left"
@@ -1064,9 +1138,9 @@
 
               <!-- v0.6 新增：报告导出（对齐残留页导出，写到桌面） -->
               <Button Grid.Column="2" Content="导出 CSV" Command="{Binding Integrity.ExportCsvCommand}"
-                      Margin="12,0,0,0" ToolTip="把检查结果导出为 CSV（写到桌面并打开所在目录）" />
+                      Margin="12,0,0,0" ToolTip="导出为 CSV（保存到桌面）" />
               <Button Grid.Column="3" Content="导出 HTML" Command="{Binding Integrity.ExportHtmlCommand}"
-                      Margin="12,0,0,0" ToolTip="把检查结果导出为 HTML（写到桌面并打开所在目录）" />
+                      Margin="12,0,0,0" ToolTip="导出为 HTML（保存到桌面）" />
 
               <!-- v0.5 承诺常驻：只读报告，永不自动清理 -->
               <TextBlock Grid.Column="4" Text="{Binding Integrity.OnlyReadNotice}" Margin="16,0,0,0"
@@ -1460,7 +1534,7 @@
               <StackPanel>
                 <TextBlock Text="备份维护" Style="{StaticResource TitleText}" />
                 <TextBlock Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,0"
-                           Text="按备份时间保留最新的 N 个备份，更早的移入回收站（可还原，永不直接删除）。" />
+                           Text="按备份时间保留最新的 N 个注册表孤儿备份，更早的移入回收站（可还原，永不直接删除）。" />
 
                 <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                   <TextBlock Text="保留数量" VerticalAlignment="Center" />
@@ -1469,15 +1543,18 @@
                            VerticalContentAlignment="Center" HorizontalContentAlignment="Center" />
                   <Button Content="清理旧备份" Padding="12,4" Margin="12,0,0,0"
                           Command="{Binding Settings.CleanOldBackupsCommand}"
-                          ToolTip="统计备份目录，把保留数量之外的旧备份移入回收站" />
+                          ToolTip="统计注册表孤儿备份目录，把保留数量之外的旧孤儿备份移入回收站" />
                 </StackPanel>
 
-                <TextBlock Text="每次清理启动项之前都会先备份为 .reg 文件；清理旧备份只是控制这个目录的大小，不影响回滚功能。"
+                <TextBlock Text="仅管理 %LocalAppData%\RubbishCleaner\registry-backups 中由「残留扫描」页注册表孤儿清理生成的 orphan-*.reg；不符合该命名或无法识别的文件不会被动。启动项清理的备份保存在 backups 目录，请通过「打开备份目录」单独管理，不在此处清理。"
                            Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,10,0,0" />
                 <!-- v0.9.9：备份维护是「备份历史」的入口，给一个直接去看看的链接 -->
                 <Button Content="查看备份历史 →" Style="{StaticResource LinkButton}" HorizontalAlignment="Left"
                         Margin="0,4,0,0" Command="{Binding GoToTabCommand}" CommandParameter="BackupHistory"
                         ToolTip="切到「备份历史」页，查看备份并可一键回滚" />
+                <TextBlock Text="{Binding Settings.BackupCleanStatusText}" TextWrapping="Wrap"
+                           FontSize="12" Margin="0,8,0,0"
+                           Visibility="{Binding Settings.BackupCleanStatusText, Converter={StaticResource BoolToVisibility}}" />
               </StackPanel>
             </Border>
 

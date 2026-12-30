@@ -260,14 +260,14 @@ public sealed class LeftoversViewModel : ObservableObject
 
     /// <summary>确认对话框（可注入以便测试）。</summary>
     public Func<string, string, bool> ConfirmHandler { get; set; } =
-        (title, message) => System.Windows.MessageBox.Show(
+        (title, message) => DialogOwner.ShowMessageBox(
             message, title, System.Windows.MessageBoxButton.OKCancel,
             System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel)
             == System.Windows.MessageBoxResult.OK;
 
     /// <summary>结果提示（可注入以便测试）。</summary>
     public Action<string, string> NotifyHandler { get; set; } =
-        (title, message) => System.Windows.MessageBox.Show(
+        (title, message) => DialogOwner.ShowMessageBox(
             message, title, System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
 
     public ObservableCollection<LeftoverItemViewModel> Items { get; } = [];
@@ -565,27 +565,42 @@ public sealed class LeftoversViewModel : ObservableObject
         FilteredItems.Clear();
         Selected = null;
 
-        foreach (var item in result.Directories)
+        var coveredFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var directory in result.Directories)
         {
-            Items.Add(new LeftoverItemViewModel(item));
+            var root = directory.DirectoryPath.TrimEnd(Path.DirectorySeparatorChar);
+            var underFiles = result.RemainingFiles
+                .Where(f => f.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            foreach (var file in underFiles)
+            {
+                coveredFiles.Add(file);
+            }
+
+            var enriched = underFiles.Count == 0
+                ? directory
+                : directory with
+                {
+                    Evidence = directory.Evidence
+                        .Concat(underFiles.Select(f => $"卸载后仍未删除的文件：{f}"))
+                        .ToList(),
+                };
+            Items.Add(new LeftoverItemViewModel(enriched));
         }
 
-        // 文件级残留单独归组：它们是"卸载器没删干净的具体文件"，
-        // 与目录级残留的处置方式不同（删目录 vs 删文件），不能混在一个列表里让用户勾。
-        foreach (var file in result.RemainingFiles)
+        // 文件始终位于安装根目录内；目录项已覆盖时不重复列出可清理条目。
+        // 若外部直接传入无目录归属的文件，只作提示展示，绝不作为可清理项计数。
+        foreach (var file in result.RemainingFiles.Where(f => !coveredFiles.Contains(f)))
         {
             Items.Add(new LeftoverItemViewModel(new Core.Models.LeftoverItem
             {
                 Id = file.ToLowerInvariant(),
                 DirectoryPath = file,
                 Kind = Core.Models.LeftoverKind.StartupTrailDirectory,
-                Confidence = Core.Models.LeftoverConfidence.High,
+                Confidence = Core.Models.LeftoverConfidence.Medium,
                 SoftwareName = result.SoftwareName,
-                Evidence =
-                [
-                    $"「{result.SoftwareName}」卸载前该文件存在，卸载后仍未被卸载程序删除",
-                    "属于卸载器漏删的具体文件，可单独移入回收站",
-                ],
+                BlockReason = "文件级残留随所属目录一并处理，不单独作为目录清理项",
+                Evidence = [$"「{result.SoftwareName}」卸载前该文件存在，卸载后仍未被卸载程序删除"],
             }));
         }
 
@@ -593,13 +608,15 @@ public sealed class LeftoversViewModel : ObservableObject
         HasScanned = true;
 
         IndexText = "定向扫描（卸载后对比）";
-        SummaryText = result.Directories.Count == 0 && result.RemainingFiles.Count == 0
+        SummaryText = Items.Count == 0
             ? $"「{result.SoftwareName}」卸载得很干净，没有发现残留"
-            : $"「{result.SoftwareName}」卸载后残留：{result.RemainingFiles.Count} 个文件"
+            : $"「{result.SoftwareName}」卸载后剩余 {Items.Count} 项待清理（{result.RemainingFiles.Count} 个文件"
               + (result.Directories.Count > 0 ? $"、{result.Directories.Count} 个目录" : string.Empty)
-              + $"（卸载器已清理 {result.RemovedCount}/{result.SnapshotCount} 项）";
+              + $"；卸载器已清理 {result.RemovedCount}/{result.SnapshotCount} 项）";
 
-        StatusText = $"「{result.SoftwareName}」卸载完成，以上是它留下的残留";
+        StatusText = result.Directories.Count > 0 || result.RemainingFiles.Count > 0
+            ? $"「{result.SoftwareName}」的卸载后定向残留如下，请确认后清理"
+            : $"「{result.SoftwareName}」的卸载后定向检查未发现残留";
 
         OnPropertyChanged(nameof(TotalCount));
         OnPropertyChanged(nameof(CleanableCount));
@@ -710,15 +727,48 @@ public sealed class LeftoversViewModel : ObservableObject
     internal async Task CleanAsync()
     {
         var cleaner = _cleanerFactory();
-        var plan = cleaner.BuildPlan(Items.Select(i => i.Item));
+        InstalledAppsResult installed;
+        try
+        {
+            installed = await Task.Run(() => _installedAppsProvider()).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"清理前重新读取已安装软件失败：{ex.Message}");
+            installed = new InstalledAppsResult([], 0, 0, ex.Message);
+        }
+
+        if (installed.HasError)
+        {
+            StatusText = "未能确认当前已安装软件列表，为安全起见未执行清理";
+            NotifyHandler("暂时无法清理", "清理前读取已安装软件列表失败。为避免误删仍在使用的软件目录，本次未执行任何删除，请稍后重试。");
+            return;
+        }
+
+        var freshClaims = PathClaimGuard.BuildClaims(installed);
+        var claimedNow = Items
+            .Where(i => i.CanDelete && i.Item.Confidence == LeftoverConfidence.High
+                        && PathClaimGuard.IsClaimed(i.DirectoryPath, freshClaims))
+            .Select(i => i.Item)
+            .ToList();
+        var claimedPaths = new HashSet<string>(claimedNow.Select(i => i.DirectoryPath), StringComparer.OrdinalIgnoreCase);
+        var plan = cleaner.BuildPlan(Items
+            .Where(i => !claimedPaths.Contains(i.Item.DirectoryPath))
+            .Select(i => i.Item));
 
         if (plan.IsEmpty)
         {
+            var reasons = Items
+                .Where(i => i.IsBlocked || claimedPaths.Contains(i.Item.DirectoryPath))
+                .Take(10)
+                .Select(i => claimedPaths.Contains(i.Item.DirectoryPath)
+                    ? $"· {i.DirectoryPath}：已被当前已安装软件认领，已跳过"
+                    : $"· {i.DirectoryPath}：{i.BlockReason}")
+                .ToList();
+
             NotifyHandler("没有可清理项",
-                Items.Count > 0
-                    ? "发现的残留项都不满足自动清理条件：\n\n"
-                      + string.Join('\n', Items.Where(i => i.IsBlocked).Take(10)
-                          .Select(i => $"· {i.DirectoryPath}：{i.BlockReason}"))
+                reasons.Count > 0
+                    ? "发现的残留项都不满足自动清理条件：\n\n" + string.Join('\n', reasons)
                     : "当前没有残留项。");
             return;
         }

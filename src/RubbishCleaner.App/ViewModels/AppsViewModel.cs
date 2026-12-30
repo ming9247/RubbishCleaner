@@ -10,9 +10,15 @@ using RubbishCleaner.Core.Uninstall;
 namespace RubbishCleaner.App.ViewModels;
 
 /// <summary>单个已安装软件的展示项。</summary>
-public sealed class AppItemViewModel(InstalledApp app)
+public sealed class AppItemViewModel
 {
-    public InstalledApp App { get; } = app;
+    public AppItemViewModel(InstalledApp app, UninstallPrecheck? precheck = null)
+    {
+        App = app;
+        _precheck = precheck;
+    }
+
+    public InstalledApp App { get; }
 
     public string DisplayName => App.DisplayName;
 
@@ -37,10 +43,14 @@ public sealed class AppItemViewModel(InstalledApp app)
 
     public string KindText => App.IsMsi ? "MSI" : "EXE";
 
-    /// <summary>卸载前检查结果（惰性求值：会查进程，不必每次构造都跑）。</summary>
+    /// <summary>卸载前检查结果（生产路径在后台预计算；直接构造未传值时惰性求值）。</summary>
     private UninstallPrecheck? _precheck;
 
     public UninstallPrecheck Precheck => _precheck ??= UninstallPrechecker.Check(App);
+
+    internal bool HasPrecheck => _precheck is not null;
+
+    internal void SetPrecheck(UninstallPrecheck precheck) => _precheck = precheck;
 
     /// <summary>是否允许执行卸载（预检查通过）。</summary>
     public bool CanUninstall => App.CanUninstall && Precheck.CanProceed;
@@ -142,7 +152,7 @@ public sealed class AppsViewModel : ObservableObject
             OnError = ex =>
             {
                 Log.Error("卸载失败", ex);
-                ErrorText = $"卸载失败：{ex.Message}";
+                ErrorText = UninstallErrorFormatter.FormatException(ex, "卸载失败");
             },
         };
 
@@ -151,14 +161,14 @@ public sealed class AppsViewModel : ObservableObject
 
     /// <summary>确认对话框（可注入以便测试）。</summary>
     public Func<string, string, bool> ConfirmHandler { get; set; } =
-        (title, message) => System.Windows.MessageBox.Show(
+        (title, message) => DialogOwner.ShowMessageBox(
             message, title, System.Windows.MessageBoxButton.OKCancel,
             System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel)
             == System.Windows.MessageBoxResult.OK;
 
     /// <summary>结果提示（可注入以便测试）。</summary>
     public Action<string, string> NotifyHandler { get; set; } =
-        (title, message) => System.Windows.MessageBox.Show(
+        (title, message) => DialogOwner.ShowMessageBox(
             message, title, System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
 
     /// <summary>
@@ -170,6 +180,9 @@ public sealed class AppsViewModel : ObservableObject
     /// 不先结束进程就调用自带卸载器往往会失败或留下孤儿项。
     /// </summary>
     public Func<InstalledApp, UninstallPreparationResult>? PreparationHandler { get; set; }
+
+    /// <summary>卸载前预检查委托（可注入以便测试线程与顺序；默认走真实检查）。</summary>
+    public Func<InstalledApp, UninstallPrecheck> PrecheckHandler { get; set; } = UninstallPrechecker.Check;
 
     public ObservableCollection<AppItemViewModel> Apps { get; } = [];
 
@@ -333,7 +346,13 @@ public sealed class AppsViewModel : ObservableObject
 
         try
         {
-            var result = await Task.Run(() => _enumerate()).ConfigureAwait(true);
+            var precheckHandler = PrecheckHandler;
+            var (result, prechecks) = await Task.Run(() =>
+            {
+                var enumerated = _enumerate();
+                var checks = enumerated.Apps.Select(app => precheckHandler(app)).ToList();
+                return (enumerated, checks);
+            }).ConfigureAwait(true);
 
             // v0.9.9：刷新会换掉整批 AppItemViewModel，旧的选择引用必须一起清掉——
             // 否则「卸载选中的 N 个软件」会对着一批已不在列表里的旧对象生效。
@@ -341,9 +360,9 @@ public sealed class AppsViewModel : ObservableObject
             Selected = null;
 
             Apps.Clear();
-            foreach (var app in result.Apps)
+            for (var i = 0; i < result.Apps.Count; i++)
             {
-                Apps.Add(new AppItemViewModel(app));
+                Apps.Add(new AppItemViewModel(result.Apps[i], prechecks[i]));
             }
 
             ApplyFilter();
@@ -392,6 +411,20 @@ public sealed class AppsViewModel : ObservableObject
             return;
         }
 
+        // 未经过 RefreshAsync 预算的条目在后台补齐预检查，避免分拣与确认框在 UI 线程枚举进程。
+        var missingPrechecks = targets.Where(t => t.App.CanUninstall && !t.HasPrecheck).ToList();
+        if (missingPrechecks.Count > 0)
+        {
+            var precheckHandler = PrecheckHandler;
+            await Task.Run(() =>
+            {
+                foreach (var item in missingPrechecks)
+                {
+                    item.SetPrecheck(precheckHandler(item.App));
+                }
+            }).ConfigureAwait(true);
+        }
+
         // 1) 先分拣：不能卸 / 预检查不通过的跳过，但把原因带到确认框与汇总里。
         var runnable = new List<AppItemViewModel>();
         var skipped = new List<string>();
@@ -432,6 +465,7 @@ public sealed class AppsViewModel : ObservableObject
         var completed = new List<string>();
         var failed = new List<string>();
         var preparationNotes = new List<string>();
+        var residueNotes = new List<string>();
         for (var index = 0; index < runnable.Count; index++)
         {
             var item = runnable[index];
@@ -453,11 +487,12 @@ public sealed class AppsViewModel : ObservableObject
             // 360 这类产品有守护进程与自保护，不先处理，自带卸载器往往卸不干净甚至启动即失败。
             // 准备本身失败不阻塞卸载——用户的目的是卸软件，把问题记进汇总即可。
             UninstallPreparationResult? preparation = null;
-            if (PreparationHandler is not null)
+            var preparationHandler = PreparationHandler;
+            if (preparationHandler is not null)
             {
                 try
                 {
-                    preparation = PreparationHandler(item.App);
+                    preparation = await Task.Run(() => preparationHandler(item.App)).ConfigureAwait(true);
                 }
                 catch (Exception ex)
                 {
@@ -501,15 +536,18 @@ public sealed class AppsViewModel : ObservableObject
                 failed.Add($"{item.DisplayName}：{outcome.Message}");
             }
 
-            // 残留扫描放在每个软件之后：它只更新残留页的数据，不切页签，
-            // 所以批量卸载时不会打断后续的卸载进程。
-            await ReportResidueAsync(item.App).ConfigureAwait(true);
+            // 残留联动只在卸载进程已结束时才允许；未启动/超时都直接丢弃本次快照。
+            var residueNote = await ReportResidueAsync(item.App, outcome).ConfigureAwait(true);
+            if (residueNote is not null)
+            {
+                residueNotes.Add(residueNote);
+            }
         }
 
         // 4) 收尾：列表刷新一次（卸载后软件可能已消失），再给一条汇总。
         await RefreshAsync();
 
-        var summary = BuildSummary(completed, failed, skipped, runnable.Count, preparationNotes);
+        var summary = BuildSummary(completed, failed, skipped, runnable.Count, preparationNotes, residueNotes);
         StatusText = summary;
         NotifyHandler(runnable.Count == 1
                 ? (failed.Count == 0 ? "卸载程序已结束" : "卸载未完成")
@@ -569,7 +607,8 @@ public sealed class AppsViewModel : ObservableObject
         IReadOnlyList<string> failed,
         IReadOnlyList<string> skipped,
         int attempted,
-        IReadOnlyList<string>? preparationNotes = null)
+        IReadOnlyList<string>? preparationNotes = null,
+        IReadOnlyList<string>? residueNotes = null)
     {
         var builder = new System.Text.StringBuilder();
         if (attempted == 1)
@@ -615,20 +654,47 @@ public sealed class AppsViewModel : ObservableObject
             }
         }
 
+        if (residueNotes is { Count: > 0 })
+        {
+            builder.AppendLine();
+            builder.AppendLine("残留联动说明：");
+            foreach (var note in residueNotes)
+            {
+                builder.AppendLine("· " + note);
+            }
+        }
+
         return builder.ToString().TrimEnd();
     }
 
     /// <summary>
-    /// 卸载完成后扫一次该软件的残留，并把结果抛给上层去展示。
+    /// 卸载进程正常结束后扫一次残留；未启动或超时一律不扫描，避免误报“卸载完成”并放开安装目录。
+    /// 返回需要写进卸载汇总的跳过说明（无则说明为 null）。
     ///
     /// 通过 <see cref="ResidueFound"/> 事件而不是直接操作残留页：
     /// 软件页不该知道残留页的存在（否则两个 ViewModel 互相持有，改一个坏一个）。
     /// </summary>
-    private async Task ReportResidueAsync(InstalledApp app)
+    internal async Task<string?> ReportResidueAsync(InstalledApp app, UninstallOutcome outcome)
     {
         if (_residueCoordinator is null)
         {
-            return;
+            return null;
+        }
+
+        if (!outcome.Started || !outcome.Completed)
+        {
+            try
+            {
+                _residueCoordinator.DiscardSnapshot(app);
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"丢弃卸载前快照失败：{ex.Message}");
+            }
+
+            return !outcome.Started
+                ? $"{app.DisplayName}：卸载程序未启动，未进行残留联动扫描"
+                : $"{app.DisplayName}：卸载程序尚未结束，可能仍在后台运行，已跳过残留联动扫描";
         }
 
         try
@@ -641,12 +707,17 @@ public sealed class AppsViewModel : ObservableObject
             {
                 Log.Info($"卸载 {app.DisplayName} 后发现残留：{result.RemainingFiles.Count} 个文件、{result.Directories.Count} 个目录");
                 ResidueFound?.Invoke(this, result);
+                return null;
             }
+
+            return _residueCoordinator.LastSkipReason is { } reason
+                ? $"{app.DisplayName}：{reason}"
+                : null;
         }
         catch (Exception ex)
         {
-            // 残留扫描失败绝不能影响"已经卸完了"这个事实，只记日志。
             Log.Warn($"卸载后残留扫描失败：{ex.Message}");
+            return null;
         }
     }
 

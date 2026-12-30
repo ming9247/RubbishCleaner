@@ -47,7 +47,7 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
 
     private readonly string _directory;
     private readonly Func<string, bool> _fileExists;
-    private readonly Func<string, int> _importRunner;
+    private readonly Func<string, RegImportRunResult> _importRunner;
     private readonly Func<string, (RegistryView View, string SubKeyPath)?> _keyPathMapper;
     /// <summary>回滚<b>前</b>的目标键存在性检查（防线：键已存在则拒绝，防覆盖新键）。
     /// 参数是 .reg 段头原文（hive 信息在其中）。</summary>
@@ -81,10 +81,29 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
         Func<string, (RegistryView View, string SubKeyPath)?>? keyPathMapper,
         Func<string, RegistryView, string, bool>? preRollbackKeyExists,
         Func<string, RegistryView, string, bool>? postImportKeyExists)
+        : this(directory, fileExists, importRunner, keyPathMapper, preRollbackKeyExists, postImportKeyExists, richImportRunner: null)
+    {
+    }
+
+    internal BackupHistoryStore(
+        string directory,
+        Func<string, bool>? fileExists,
+        Func<string, int>? importRunner,
+        Func<string, (RegistryView View, string SubKeyPath)?>? keyPathMapper,
+        Func<string, RegistryView, string, bool>? preRollbackKeyExists,
+        Func<string, RegistryView, string, bool>? postImportKeyExists,
+        Func<string, RegImportRunResult>? richImportRunner)
     {
         _directory = directory;
         _fileExists = fileExists ?? File.Exists;
-        _importRunner = importRunner ?? RunRegImport;
+        _importRunner = richImportRunner
+            ?? (importRunner is not null
+                ? path =>
+                {
+                    var code = importRunner(path);
+                    return new RegImportRunResult(code, false, null);
+                }
+                : RunRegImport);
         _keyPathMapper = keyPathMapper ?? MapPhysicalKeyPath;
         _preRollbackKeyExists = preRollbackKeyExists ?? DefaultKeyExists;
         _postImportKeyExists = postImportKeyExists ?? DefaultKeyExists;
@@ -327,14 +346,29 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
 
         // 防线 2：reg import——与用户双击 .reg 完全同路径
         progress?.Report("正在导入注册表…");
-        var exitCode = _importRunner(entry.FilePath);
-        if (exitCode != 0)
+        var run = _importRunner(entry.FilePath);
+        if (run.TimedOut)
         {
             return new BackupRollbackResult
             {
                 Entry = entry,
                 Success = false,
-                Message = $"reg import 失败（退出码 {exitCode}）",
+                Message = $"reg import 超时（{ImportTimeoutMs / 1000} 秒未完成），已终止导入进程，注册表可能处于部分导入状态，请检查后再试"
+                          + AppendDetail(run.Detail),
+                LogHint = entry.FileName,
+            };
+        }
+
+        if (run.ExitCode != 0)
+        {
+            var message = run.ExitCode is -1 or -3 && !string.IsNullOrWhiteSpace(run.Detail)
+                ? $"无法启动 reg import：{run.Detail}"
+                : $"reg import 失败（退出码 {run.ExitCode}）{AppendDetail(run.Detail)}";
+            return new BackupRollbackResult
+            {
+                Entry = entry,
+                Success = false,
+                Message = message,
                 LogHint = entry.FileName,
             };
         }
@@ -363,31 +397,115 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
         };
     }
 
-    private static int RunRegImport(string filePath)
+    internal sealed record RegImportRunResult(int ExitCode, bool TimedOut, string? Detail);
+
+    private static string AppendDetail(string? detail)
+        => string.IsNullOrWhiteSpace(detail) ? string.Empty : $"：{detail.Trim()}";
+
+    private static RegImportRunResult RunRegImport(string filePath)
+    {
+        var psi = new ProcessStartInfo("reg.exe", $"import \"{filePath}\"");
+        return RunProcessWithTimeoutAsync(psi, ImportTimeoutMs).GetAwaiter().GetResult();
+    }
+
+    /// <summary>
+    /// 执行导入子进程：立即异步读 stdout/stderr（避免管道填满死锁），等待上限 <paramref name="timeoutMs"/>；
+    /// 超时强杀整个进程树并做有上限退出确认，非零退出回传 stderr/stdout 尾部详情。
+    /// </summary>
+    internal static async Task<RegImportRunResult> RunProcessWithTimeoutAsync(ProcessStartInfo startInfo, int timeoutMs)
+    {
+        startInfo.UseShellExecute = false;
+        startInfo.RedirectStandardOutput = true;
+        startInfo.RedirectStandardError = true;
+        startInfo.CreateNoWindow = true;
+
+        Process? process;
+        try
+        {
+            process = Process.Start(startInfo);
+        }
+        catch (Exception ex)
+        {
+            Common.Logging.Log.Warn($"启动导入进程失败：{ex}");
+            return new RegImportRunResult(-3, false, ex.Message);
+        }
+
+        if (process is null)
+        {
+            return new RegImportRunResult(-1, false, "系统未能创建导入进程");
+        }
+
+        using (process)
+        {
+            var stdoutTask = process.StandardOutput.ReadToEndAsync();
+            var stderrTask = process.StandardError.ReadToEndAsync();
+            var exitTask = process.WaitForExitAsync();
+
+            var first = await Task.WhenAny(exitTask, Task.Delay(timeoutMs)).ConfigureAwait(false);
+            if (first != exitTask)
+            {
+                try
+                {
+                    if (!process.HasExited)
+                    {
+                        process.Kill(entireProcessTree: true);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Common.Logging.Log.Warn($"终止超时的导入进程失败：{ex.Message}");
+                }
+
+                try
+                {
+                    await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Common.Logging.Log.Warn($"等待超时导入进程退出未确认：{ex.Message}");
+                }
+
+                var timeoutDetail = await ReadDetailAsync(stdoutTask, stderrTask).ConfigureAwait(false);
+                var code = SafeExitCode(process);
+                return new RegImportRunResult(code == 0 ? -2 : code, true, timeoutDetail);
+            }
+
+            await Task.WhenAny(Task.WhenAll(stdoutTask, stderrTask), Task.Delay(TimeSpan.FromSeconds(2))).ConfigureAwait(false);
+            return new RegImportRunResult(SafeExitCode(process), false, await ReadDetailAsync(stdoutTask, stderrTask).ConfigureAwait(false));
+        }
+    }
+
+    private static int SafeExitCode(Process process)
     {
         try
         {
-            var psi = new ProcessStartInfo("reg.exe", $"import \"{filePath}\"")
-            {
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                CreateNoWindow = true,
-            };
-            using var process = Process.Start(psi);
-            if (process is null)
-            {
-                return -1;
-            }
-
-            process.StandardOutput.ReadToEnd();
-            process.StandardError.ReadToEnd();
-            process.WaitForExit(ImportTimeoutMs);
             return process.HasExited ? process.ExitCode : -2;
         }
         catch
         {
-            return -3;
+            return -2;
+        }
+    }
+
+    private static async Task<string?> ReadDetailAsync(Task<string> stdoutTask, Task<string> stderrTask)
+    {
+        static string CompletedText(Task<string> task) => task.IsCompletedSuccessfully ? task.Result : string.Empty;
+
+        try
+        {
+            var stdout = CompletedText(stdoutTask);
+            var stderr = CompletedText(stderrTask);
+            var chosen = !string.IsNullOrWhiteSpace(stderr) ? stderr.Trim() : stdout.Trim();
+            if (chosen.Length == 0)
+            {
+                return null;
+            }
+
+            return chosen.Length <= 500 ? chosen : chosen[^500..];
+        }
+        catch
+        {
+            return null;
         }
     }
 
@@ -436,8 +554,8 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
     /// <summary>
     /// 清理旧备份文件(v0.7)。
     /// 
-    /// <para>保留策略：按备份时间降序排列，保留最近 <paramref name="keepCount"/> 个，
-    /// 其余移入回收站（与残留清理一致，可还原）。</para>
+    /// <para>保留策略：只针对本目录中可识别的 <c>orphan-*.reg</c> 注册表孤儿备份，
+    /// 按备份时间降序排列保留最近 <paramref name="keepCount"/> 个，其余移入回收站（可还原）。启动项备份不在此目录也不在此范围内。</para>
     /// 
     /// <para>默认保留30个备份。这能覆盖一个月的日常使用，
     /// 同时控制备份目录大小在合理范围（每个 .reg 约 1KB，30个约30KB）。</para>
@@ -477,6 +595,7 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
         }
 
         var allBackups = new List<(string FilePath, DateTimeOffset BackedUpAt)>();
+        var unparsedOrphans = 0;
 
         foreach (var file in Directory.EnumerateFiles(_directory, "*" + ".reg"))
         {
@@ -485,20 +604,26 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
             var entry = Parse(file);
             if (entry is null)
             {
-                continue; // 无法识别的文件跳过
+                if (Path.GetFileName(file).StartsWith(FileNamePrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    unparsedOrphans++;
+                }
+                continue; // 无法识别的文件跳过，但仍留在磁盘上
             }
 
             allBackups.Add((file, entry.BackedUpAt));
         }
+
+        var unparsedNote = unparsedOrphans > 0 ? $"，另有 {unparsedOrphans} 个无法识别的孤儿备份文件已保留未动" : string.Empty;
 
         if (allBackups.Count <= keepCount)
         {
             return new BackupCleanupResult
             {
                 Success = true,
-                Message = $"当前有 {allBackups.Count} 个备份，未超过保留数量 {keepCount}，无需清理",
+                Message = $"当前有 {allBackups.Count} 个备份，未超过保留数量 {keepCount}，无需清理{unparsedNote}",
                 TotalBackups = allBackups.Count,
-                KeptBackups = allBackups.Count,
+                KeptBackups = allBackups.Count + unparsedOrphans,
                 RemovedBackups = 0,
                 Duration = watch.Elapsed
             };
@@ -539,16 +664,16 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
             }
         }
 
-        var message = removed == toRemove.Count
-            ? $"已清理 {removed} 个旧备份，保留最近 {keepCount} 个"
-            : $"已清理 {removed}/{toRemove.Count} 个旧备份，{failed.Count} 个失败";
+        var message = (removed == toRemove.Count
+            ? $"已清理 {removed} 个旧注册表孤儿备份，保留最近 {keepCount} 个"
+            : $"已清理 {removed}/{toRemove.Count} 个旧注册表孤儿备份，{failed.Count} 个失败") + unparsedNote;
 
         return new BackupCleanupResult
         {
             Success = failed.Count == 0,
             Message = message,
             TotalBackups = allBackups.Count,
-            KeptBackups = keepCount,
+            KeptBackups = allBackups.Count - removed + unparsedOrphans,
             RemovedBackups = removed,
             FailedFiles = failed.Count > 0 ? failed : null,
             Duration = watch.Elapsed

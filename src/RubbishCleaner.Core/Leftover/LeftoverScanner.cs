@@ -351,133 +351,14 @@ public sealed class LeftoverScanner : ILeftoverScanner
         }
     }
 
-    /// <summary>
-    /// 认领路径的最小层级（盘根算第 1 级）。
-    ///
-    /// 必须 ≥ 3：因为 <see cref="BuildClaims"/> 会把"卸载程序所在目录的上一级"也加进来，
-    /// 而实测本机有多个软件的卸载程序直接躺在 <c>C:\Program Files\&lt;Vendor&gt;</c> 下，
-    /// 于是一句 <c>Path.GetDirectoryName</c> 就把 <c>C:\Program Files</c> 加成了认领路径，
-    /// 结果<b>整棵树都变成"有主"</b>，Program Files 下的残留一条都报不出来。
-    ///
-    /// 这个 bug 是在真机 E2E 里暴露的：自己造的残留样本放在
-    /// <c>C:\Program Files\RcE2ELead_*</c>，扫描器却视而不见。
-    /// 属于"安全方向"的漏报（不会误删），但会让功能整体失效，必须修。
-    /// </summary>
-    private const int MinimumClaimDepth = 3;
-
-    /// <summary>这些名字出现在路径末尾时，绝不作为认领路径（它们是容器目录，不是软件目录）。</summary>
-    private static readonly HashSet<string> NonClaimableLeafNames = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "Program Files", "Program Files (x86)", "ProgramData", "Users", "AppData",
-        "Local", "Roaming", "LocalLow", "Common Files", "Windows",
-    };
-
-    /// <summary>
-    /// 从已安装软件构造"已认领路径"集合。
-    ///
-    /// 认领依据：
-    /// 1. <c>InstallLocation</c>（最直接）；
-    /// 2. 卸载程序所在目录；
-    /// 3. 卸载程序所在目录的<b>上一级</b>（很多软件装到 <c>Vendor\Product</c>，注册表只写了产品目录）。
-    ///
-    /// 但以上路径必须是"像软件目录"的路径：层级 ≥ <see cref="MinimumClaimDepth"/>，
-    /// 且末端不是 <c>Program Files</c> / <c>ProgramData</c> / <c>AppData</c> 这类容器目录。
-    /// 否则一个 <c>C:\Program Files</c> 会把整棵树都标成"有主"。
-    /// </summary>
     internal static HashSet<string> BuildClaims(IReadOnlyList<InstalledApp> apps)
-    {
-        var claims = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        => PathClaimGuard.BuildClaims(apps);
 
-        foreach (var app in apps)
-        {
-            AddClaim(claims, app.InstallLocation);
-
-            var exe = RegistryTextSanitizer.TryExtractExecutable(app.UninstallCommand);
-            if (!string.IsNullOrWhiteSpace(exe) && Path.IsPathRooted(exe))
-            {
-                var directory = Path.GetDirectoryName(exe);
-                AddClaim(claims, directory);
-
-                AddClaim(claims, directory is null ? null : Path.GetDirectoryName(directory));
-            }
-        }
-
-        return claims;
-    }
-
-    /// <summary>
-    /// 把一条路径加进认领集合，并做"像不像软件目录"的过滤。
-    ///
-    /// 过滤依据是 <see cref="MinimumClaimDepth"/> 与 <see cref="NonClaimableLeafNames"/>，
-    /// 目的只有一个：<b>别让容器目录进入认领集合</b>。
-    /// 一旦 <c>C:\Program Files</c> 被认领，整棵树都会被判成"有主"，残留一条都报不出来。
-    /// </summary>
     internal static void AddClaim(HashSet<string> claims, string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return;
-        }
+        => PathClaimGuard.AddClaim(claims, path);
 
-        var trimmed = path.Trim().Trim('"').TrimEnd(Path.DirectorySeparatorChar);
-        if (trimmed.Length < 4 || !Path.IsPathRooted(trimmed))
-        {
-            return;
-        }
-
-        var segments = trimmed.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
-        if (segments.Length < MinimumClaimDepth)
-        {
-            return;
-        }
-
-        if (NonClaimableLeafNames.Contains(Path.GetFileName(trimmed)))
-        {
-            return;
-        }
-
-        claims.Add(trimmed);
-    }
-
-    /// <summary>
-    /// 目录是否已被某个已安装软件认领。
-    ///
-    /// 双向判断：
-    /// <list type="bullet">
-    /// <item>目录等于/位于认领路径之下 → 有主（例如 <c>Program Files\Foo\bin</c> 属于 <c>Program Files\Foo</c>）；</item>
-    /// <item>目录<b>包含</b>认领路径 → 也有主。例如残留检测到 <c>Program Files\OEM</c>，
-    /// 而 <c>Program Files\OEM\机械革命电竞控制台</c> 是已装软件：这种情况下删父目录会连带删掉在用的软件，
-    /// 必须跳过。</item>
-    /// </list>
-    /// </summary>
     internal static bool IsClaimed(string directoryPath, HashSet<string> claims)
-    {
-        if (claims.Count == 0)
-        {
-            return false;
-        }
-
-        var path = directoryPath.TrimEnd(Path.DirectorySeparatorChar);
-        if (claims.Contains(path))
-        {
-            return true;
-        }
-
-        foreach (var claim in claims)
-        {
-            if (path.StartsWith(claim + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-
-            if (claim.StartsWith(path + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
+        => PathClaimGuard.IsClaimed(directoryPath, claims);
 
     /// <summary>绝对不扫的目录：本工具自己的数据目录（里面是备份与日志，删了用户就没法还原）。</summary>
     private static bool IsExcluded(string directoryPath, LeftoverScanOptions options)

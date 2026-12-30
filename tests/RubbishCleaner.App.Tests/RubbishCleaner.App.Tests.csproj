@@ -34,6 +34,9 @@
     <None Include="..\..\src\RubbishCleaner.App\Views\MainWindow.xaml"
           Link="Xaml\MainWindow.xaml"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\RubbishCleaner.App\Themes\Styles.xaml"
+          Link="Xaml\Styles.xaml"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

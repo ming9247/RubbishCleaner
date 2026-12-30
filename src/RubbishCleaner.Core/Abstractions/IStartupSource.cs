@@ -47,6 +47,9 @@ public interface IProcessFactsProvider
 
     /// <summary>当前是否以管理员身份运行。</summary>
     bool IsElevated { get; }
+
+    /// <summary>刷新一次底层进程快照；同一轮扫描内共享这份快照。默认空实现供测试假对象沿用。</summary>
+    void Refresh() { }
 }
 
 /// <summary>桌面 / 开始菜单快捷方式索引，用于判断"是否有可见入口"。</summary>
