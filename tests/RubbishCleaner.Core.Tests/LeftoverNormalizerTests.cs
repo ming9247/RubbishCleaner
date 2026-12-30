@@ -72,6 +72,22 @@ public class SoftwareNameNormalizerTests
     }
 
     [Fact]
+    public void Variants_MapsChineseProductNameToItsEnglishDirectoryName()
+    {
+        // 注册表里写「快压」，磁盘目录叫 kuaizip：只做"去符号 + 小写"永远对不上，
+        // 于是卸载后最有价值的那条残留会被漏掉（沙箱实测）。
+        Assert.Contains("kuaizip", SoftwareNameNormalizer.Variants("快压"));
+        Assert.Contains("快压", SoftwareNameNormalizer.Variants("KuaiZip"));
+    }
+
+    [Fact]
+    public void Variants_UnknownName_DoesNotGainExtraAliases()
+    {
+        // 别名表只收确有证据的映射，不能把任意名字都扩成一堆猜测变体。
+        Assert.Equal(["notepad"], SoftwareNameNormalizer.Variants("Notepad"));
+    }
+
+    [Fact]
     public void Words_SplitsAndDropsShortTokens()
     {
         var words = SoftwareNameNormalizer.Words("Autodesk, Inc.");

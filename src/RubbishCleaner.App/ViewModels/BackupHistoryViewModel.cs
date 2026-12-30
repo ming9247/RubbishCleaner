@@ -180,6 +180,7 @@ public sealed class BackupHistoryViewModel : ObservableObject
         ErrorText = null;
         StatusText = "正在读取备份历史…";
         Entries.Clear();
+        Selected = null;   // v0.9.9：旧选中项不在新列表里，回滚按钮会指向一条已不存在的记录。
         OnPropertyChanged(nameof(SummaryText));
 
         try

@@ -11,14 +11,29 @@ using RubbishCleaner.Core.Cleanup;
 using RubbishCleaner.Core.Detection;
 using RubbishCleaner.Core.Models;
 using RubbishCleaner.Core.Trust;
+using RubbishCleaner.Core.Uninstall;
 
 namespace RubbishCleaner.App.ViewModels;
+
+/// <summary>主窗口六个页签的下标（与 MainWindow.xaml 里 TabItem 的先后顺序一一对应）。</summary>
+public enum MainTab
+{
+    Startup = 0,
+    Apps = 1,
+    Leftovers = 2,
+    Integrity = 3,
+    BackupHistory = 4,
+    Settings = 5,
+}
 
 /// <summary>主窗口视图模型。</summary>
 public sealed class MainViewModel : ObservableObject
 {
     private readonly StartupScanner _scanner;
     private readonly RubbishCleaner.Core.Cleanup.StartupCleaner _cleaner = new();
+    private readonly UninstallTargetResolver _uninstallResolver = new();
+    private readonly UninstallPreparationService _uninstallPreparation = new();
+    private readonly UninstallExecutor _uninstallExecutor = new();
     private CancellationTokenSource? _cts;
     private readonly AppSettings _settings;
 
@@ -34,6 +49,12 @@ public sealed class MainViewModel : ObservableObject
     private string _environmentReport = string.Empty;
     private string _durationText = string.Empty;
     private string _countsText = string.Empty;
+
+    // v0.9.9：当前页签（绑定 MainTabs.SelectedIndex）与"卸载后发现残留"的待查看提示。
+    private int _selectedTabIndex;
+    private string _pendingResidueName = string.Empty;
+    private int _pendingResidueCount;
+    private bool _suppressTabAutoLoad;
 
     /// <summary>
     /// 构造主视图模型。
@@ -62,6 +83,26 @@ public sealed class MainViewModel : ObservableObject
         ConfirmHandler = ConfirmWithMessageBox;
         NotifyHandler = NotifyWithMessageBox;
 
+        // v0.9.9：跨页联动。页签之间的相关条目互相可跳转：
+        // 启动项 → 已安装软件 / 残留扫描；一致性报告 → 已安装软件；备份历史 / 设置 → 备份历史等。
+        GoToTabCommand = new RelayCommand(GoToTab);
+        OpenInstalledAppCommand = new RelayCommand(
+            OpenInstalledApp,
+            p => p is SoftwareItemViewModel or AppStateIssueItemViewModel or string);
+        OpenLeftoverFromStartupCommand = new RelayCommand(
+            OpenLeftoverFromStartup,
+            p => p is SoftwareItemViewModel);
+        ShowPendingResidueCommand = new RelayCommand(ShowPendingResidue);
+
+        // v0.9.8：卸载链路上的四个可注入点。测试替换后绝不结束真实进程、不启动真实卸载器。
+        ResolveUninstallHandler = (profile, apps) => _uninstallResolver.Resolve(profile, apps);
+        PrepareUninstallHandler = app => _uninstallPreparation.Prepare(app);
+        ExecuteUninstallHandler = command => _uninstallExecutor.Execute(command);
+        InstalledAppsProvider = () => new InstalledAppEnumerator().Enumerate().Apps;
+
+        // 两个页签共用同一套「结束进程 + 禁用计划任务」准备动作。
+        Apps.PreparationHandler = app => PrepareUninstallHandler(app);
+
         ScanCommand = new AsyncRelayCommand(ScanAsync, () => !IsScanning)
         {
             OnError = ex =>
@@ -79,6 +120,10 @@ public sealed class MainViewModel : ObservableObject
         // v0.9.4：「需手动处理」一键打开对应的 Windows 管理界面 + 复制名字到剪贴板。
         OpenManualFixTargetCommand = new RelayCommand(OpenManualFixTarget, p => p is ManualFixItem);
         CopyManualFixTextCommand = new RelayCommand(CopyManualFixText, p => p is string s && s.Length > 0);
+        // 启动项检测页：扫描到的软件直接调用自带的卸载程序（先结束进程/禁用任务）。
+        UninstallFromScanCommand = new RelayCommand(
+            UninstallFromScan,
+            p => p is SoftwareItemViewModel && !IsScanning);
         ExportCsvCommand = new RelayCommand(ExportCsv, () => Profiles.Count > 0);
         ExportHtmlCommand = new RelayCommand(ExportHtml, () => Profiles.Count > 0);
         ShowAllCommand = new RelayCommand(() => ApplyFilter(null));
@@ -184,6 +229,48 @@ public sealed class MainViewModel : ObservableObject
         private set => SetProperty(ref _hasPendingResidueHint, value);
     }
 
+    /// <summary>「卸载后发现残留」提示条的主文案：带着软件名和条数，用户不用来回切页。</summary>
+    public string PendingResidueText => string.IsNullOrWhiteSpace(_pendingResidueName)
+        ? "卸载后发现了残留，已送到「残留扫描」页"
+        : $"「{_pendingResidueName}」卸载后残留 {_pendingResidueCount} 项，已送到「残留扫描」页";
+
+    /// <summary>
+    /// 当前页签（绑定 <c>MainTabs.SelectedIndex</c>）。
+    ///
+    /// <para>v0.9.9 起所有跨页跳转都走这个属性：`GoToTabCommand` 与各上下文跳转命令都改它，
+    /// 因而「切过去之后要不要自动刷新」这件事只有一处入口（<see cref="OnTabActivated"/>）。</para>
+    /// </summary>
+    public int SelectedTabIndex
+    {
+        get => _selectedTabIndex;
+        set
+        {
+            if (SetProperty(ref _selectedTabIndex, value))
+            {
+                OnTabActivated();
+            }
+        }
+    }
+
+    /// <summary>
+    /// 页签激活后的副作用（v0.9.9）：切到残留扫描页即清掉"待查看残留"提示；
+    /// 首次进入「已安装软件」/「备份历史」时自动读取一次数据（不用再手动点刷新）。
+    /// 测试可置 false 避免触碰真实注册表与磁盘。
+    /// </summary>
+    public bool AutoLoadOnTabActivated { get; set; } = true;
+
+    /// <summary>跨页跳转：参数可以是 <see cref="MainTab"/>、它的下标（int）或名字（string）。</summary>
+    public ICommand GoToTabCommand { get; }
+
+    /// <summary>跨页跳转：到「已安装软件」页按名字搜索并选中该软件（也接受字符串名字）。</summary>
+    public ICommand OpenInstalledAppCommand { get; }
+
+    /// <summary>跨页跳转：从启动项行的残留项跳到「残留扫描」页并按名字筛选。</summary>
+    public ICommand OpenLeftoverFromStartupCommand { get; }
+
+    /// <summary>跨页跳转：查看卸载后送过去的那份残留清单（切到「残留扫描」页，并清掉提示）。</summary>
+    public ICommand ShowPendingResidueCommand { get; }
+
     private void OnResidueFound(object? sender, RubbishCleaner.Core.Residue.UninstallResidueResult result)
     {
         // 必须在 UI 线程上操作 ObservableCollection；该事件由卸载命令的
@@ -199,11 +286,149 @@ public sealed class MainViewModel : ObservableObject
         }
     }
 
-    private void ApplyResidueResult(RubbishCleaner.Core.Residue.UninstallResidueResult result)
+    internal void ApplyResidueResult(RubbishCleaner.Core.Residue.UninstallResidueResult result)
     {
         Leftovers.ShowUninstallResidue(result);
+        _pendingResidueName = result.SoftwareName;
+        _pendingResidueCount = result.Directories.Count + result.RemainingFiles.Count;
+        OnPropertyChanged(nameof(PendingResidueText));
         HasPendingResidueHint = true;
         Log.Info($"已把「{result.SoftwareName}」的卸载残留送到残留扫描页");
+    }
+
+    // ───────── v0.9.9：跨页跳转 ─────────
+
+    /// <summary>把「跨页跳转」的参数解析为页签下标；认不出就保持不动。</summary>
+    private void GoToTab(object? parameter)
+    {
+        int? target = parameter switch
+        {
+            MainTab tab => (int)tab,
+            int index => index,
+            string text when Enum.TryParse<MainTab>(text, ignoreCase: true, out var parsed) => (int)parsed,
+            string text when int.TryParse(text, out var index) => index,
+            _ => null,
+        };
+
+        if (target is >= 0 and <= (int)MainTab.Settings)
+        {
+            SelectedTabIndex = target.Value;
+        }
+    }
+
+    private void OnTabActivated()
+    {
+        // 显式跳转（OpenInstalledAppAsync）自己负责 await 加载，这里不抢先 fire-and-forget，
+        // 否则命令会在 RefreshAsync 还没完成时就 FindBestMatch → 永远匹配不到。
+        if (_suppressTabAutoLoad)
+        {
+            return;
+        }
+
+        switch ((MainTab)SelectedTabIndex)
+        {
+            case MainTab.Leftovers:
+                // 用户已经看到残留扫描页了，提示条就该消失。
+                HasPendingResidueHint = false;
+                break;
+
+            case MainTab.Apps when AutoLoadOnTabActivated && !Apps.HasLoaded:
+                // 第一次切到「已安装软件」自动读一次列表——从前必须手动点「刷新列表」才知道要点。
+                if (Apps.RefreshCommand.CanExecute(null))
+                {
+                    Apps.RefreshCommand.Execute(null);
+                }
+
+                break;
+
+            case MainTab.BackupHistory when AutoLoadOnTabActivated
+                                                && BackupHistory.Entries.Count == 0
+                                                && !BackupHistory.IsBusy:
+                if (BackupHistory.RefreshCommand.CanExecute(null))
+                {
+                    BackupHistory.RefreshCommand.Execute(null);
+                }
+
+                break;
+        }
+    }
+
+    private void ShowPendingResidue()
+    {
+        SelectedTabIndex = (int)MainTab.Leftovers;
+        HasPendingResidueHint = false;
+    }
+
+    private void OpenInstalledApp(object? parameter)
+    {
+        var name = parameter switch
+        {
+            SoftwareItemViewModel item => item.DisplayName,
+            AppStateIssueItemViewModel issue => issue.DisplayName,
+            string text => text,
+            _ => null,
+        };
+
+        if (!string.IsNullOrWhiteSpace(name))
+        {
+            _ = OpenInstalledAppAsync(name);
+        }
+    }
+
+    /// <summary>
+    /// 到「已安装软件」页，按名字搜索并尽量选中第一条匹配的软件。
+    /// 找不到也要切页并把搜索词留下，让用户自己看列表，而不是弹一句"找不到"。
+    /// </summary>
+    internal async Task OpenInstalledAppAsync(string name)
+    {
+        // 关掉 OnTabActivated 的自动加载：本方法要 await 完加载才能 FindBestMatch。
+        _suppressTabAutoLoad = true;
+        try
+        {
+            SelectedTabIndex = (int)MainTab.Apps;
+        }
+        finally
+        {
+            _suppressTabAutoLoad = false;
+        }
+
+        Apps.FilterText = name;
+
+        if (AutoLoadOnTabActivated && !Apps.HasLoaded && !Apps.IsLoading && Apps.Apps.Count == 0)
+        {
+            try
+            {
+                await Apps.RefreshAsync();
+            }
+            catch (Exception ex)
+            {
+                Log.Warn($"跨页跳转读取已安装软件失败：{ex.Message}");
+            }
+        }
+
+        var match = Apps.FindBestMatch(name);
+        if (match is not null)
+        {
+            Apps.Selected = match;
+            Apps.SetSelection([match]);
+            StatusText = $"已切到「已安装软件」页，并按「{name}」定位到「{match.DisplayName}」";
+        }
+        else
+        {
+            StatusText = $"已切到「已安装软件」页并按「{name}」筛选，但没有找到匹配的软件（可能不在卸载注册表里）";
+        }
+    }
+
+    private void OpenLeftoverFromStartup(object? parameter)
+    {
+        if (parameter is not SoftwareItemViewModel item)
+        {
+            return;
+        }
+
+        Leftovers.FilterText = item.DisplayName;
+        SelectedTabIndex = (int)MainTab.Leftovers;
+        StatusText = $"已切到「残留扫描」页并按「{item.DisplayName}」筛选；如还没扫描，点左侧「扫描残留」。";
     }
 
     /// <summary>软件管理页的视图模型（v0.2）。</summary>
@@ -296,6 +521,26 @@ public sealed class MainViewModel : ObservableObject
 
     /// <summary>复制任意文本到剪贴板（目前用于复制服务名 / 任务名 / 命令）。</summary>
     public ICommand CopyManualFixTextCommand { get; }
+
+    /// <summary>启动项检测页「卸载此软件」：调用扫描结果中软件自带的卸载程序。</summary>
+    public ICommand UninstallFromScanCommand { get; }
+
+    // ---------------- v0.9.8：扫描页卸载链路的可注入点 ----------------
+
+    /// <summary>从启动项档案定位卸载目标（可执行命令）。</summary>
+    public Func<SoftwareProfile, IReadOnlyList<InstalledApp>, UninstallDiscovery> ResolveUninstallHandler { get; set; }
+
+    /// <summary>卸载前准备：结束相关进程 + 禁用相关计划任务。</summary>
+    public Func<InstalledApp, UninstallPreparationResult> PrepareUninstallHandler { get; set; }
+
+    /// <summary>执行卸载命令。</summary>
+    public Func<string?, UninstallOutcome> ExecuteUninstallHandler { get; set; }
+
+    /// <summary>读取当前已安装软件列表（用于把启动项匹配到注册表卸载项）。</summary>
+    public Func<IReadOnlyList<InstalledApp>> InstalledAppsProvider { get; set; }
+
+    /// <summary>卸载后是否自动重新扫描启动项；测试里关掉以免真实扫描拖慢用例。</summary>
+    public bool RescanAfterUninstall { get; set; } = true;
 
     public ICommand ExportCsvCommand { get; }
 
@@ -488,6 +733,7 @@ public sealed class MainViewModel : ObservableObject
         ErrorText = null;
         Profiles.Clear();
         FilteredProfiles.Clear();
+        Selected = null;   // v0.9.9：旧的选择指向已被清掉的对象，必须先松开，否则细节区会指向一条不存在的行。
         StatusText = "正在扫描…";
         Progress = 0;
         _cts = new CancellationTokenSource();
@@ -507,7 +753,9 @@ public sealed class MainViewModel : ObservableObject
                 Profiles.Add(new SoftwareItemViewModel(profile));
             }
 
-            ApplyFilter(_filterLevel);
+            // v0.9.9：用 RebuildFilteredList 而不是 ApplyFilter —— 后者会把「仅看残留启动项」清掉。
+            // 用户刚筛好残留再点一次扫描，不该把筛选条件默默重置成「全部」。
+            RebuildFilteredList();
             HasScanned = true;
 
             DurationText = $"{result.Duration.TotalSeconds:F1}s";
@@ -854,6 +1102,141 @@ public sealed class MainViewModel : ObservableObject
 
         CopyTextHandler(text);
         StatusText = $"已复制到剪贴板：{text}";
+    }
+
+    /// <summary>扫描页「卸载此软件」按钮入口（异步方法自行吞掉所有异常）。</summary>
+    private void UninstallFromScan(object? parameter)
+    {
+        if (parameter is not SoftwareItemViewModel item)
+        {
+            return;
+        }
+
+        _ = UninstallFromScanAsync(item);
+    }
+
+    /// <summary>
+    /// 把启动项扫描结果里的软件交给它<b>自带的卸载程序</b>处理（v0.9.8）。
+    ///
+    /// 用户反馈的两点在这里一起解决：
+    /// ① 扫描页能看到 360 安全卫士/360 壁纸，但「已安装软件」页扫不到，于是没法调用自带卸载器——
+    ///    由 <see cref="ResolveUninstallHandler"/> 先匹配注册表，匹配不到就到程序目录找 uninst.exe；
+    /// ② 扫描页软件行没有卸载按钮——XAML 里新增按钮绑定本命令。
+    ///
+    /// 执行顺序：定位卸载目标 → 二次确认 → 结束相关进程/禁用计划任务 → 启动卸载程序 → 重新扫描。
+    /// </summary>
+    internal async Task UninstallFromScanAsync(SoftwareItemViewModel item)
+    {
+        ArgumentNullException.ThrowIfNull(item);
+
+        // 1) 定位卸载目标。
+        IReadOnlyList<InstalledApp> installed;
+        try
+        {
+            installed = InstalledAppsProvider() ?? [];
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"读取已安装软件失败（仍可尝试磁盘发现）：{ex.Message}");
+            installed = [];
+        }
+
+        UninstallDiscovery discovery;
+        try
+        {
+            discovery = ResolveUninstallHandler(item.Profile, installed)
+                        ?? new UninstallDiscovery(null, "无法解析卸载目标");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"解析卸载目标失败：{ex.Message}");
+            discovery = new UninstallDiscovery(null, $"解析卸载目标失败：{ex.Message}");
+        }
+
+        if (discovery.App is null)
+        {
+            StatusText = discovery.Reason ?? "未找到可用的卸载程序";
+            NotifyHandler("无法卸载",
+                $"「{item.DisplayName}」：{StatusText}\n\n"
+                + "可以改用「残留扫描」页清理，或手动删除安装目录。");
+            return;
+        }
+
+        var app = discovery.App;
+        var fromDisk = app.Id.StartsWith("disk:", StringComparison.OrdinalIgnoreCase);
+
+        // 2) 二次确认：把真实命令和来源写清楚，避免"盲盒式"执行。
+        var message =
+            $"即将启动「{item.DisplayName}」自带的卸载程序：\n\n"
+            + $"  {app.UninstallCommand}\n\n"
+            + $"来源：{(fromDisk ? "在程序目录中找到的内置卸载器" : "已安装软件注册表项")}\n\n"
+            + "执行前会先结束该软件的相关进程，并禁用其相关计划任务（任务只是禁用、不删除，之后可在「任务计划程序」里重新启用）。\n"
+            + "接下来由软件自己的卸载程序接管，请按提示完成；本工具不会强制删除任何文件。";
+
+        if (!ConfirmHandler("确认卸载", message))
+        {
+            StatusText = "已取消卸载";
+            return;
+        }
+
+        // 3) 卸载前准备：结束进程 + 禁用任务。失败不阻塞卸载。
+        StatusText = $"正在为「{item.DisplayName}」结束相关进程与计划任务…";
+        UninstallPreparationResult? preparation = null;
+        try
+        {
+            preparation = PrepareUninstallHandler(app);
+        }
+        catch (Exception ex)
+        {
+            Log.Warn($"卸载前准备失败（不影响卸载）：{ex.Message}");
+        }
+
+        // 4) 启动自带卸载程序并等待其结束。
+        StatusText = $"正在等待「{item.DisplayName}」的卸载程序结束…";
+        UninstallOutcome outcome;
+        try
+        {
+            outcome = await Task.Run(() => ExecuteUninstallHandler(app.UninstallCommand)).ConfigureAwait(true);
+        }
+        catch (Exception ex)
+        {
+            Log.Error("启动卸载程序失败", ex);
+            outcome = new UninstallOutcome(false, false, null, ex.Message, TimeSpan.Zero);
+        }
+
+        Log.Info($"扫描页卸载 {item.DisplayName}：Started={outcome.Started} Completed={outcome.Completed} "
+                 + $"Exit={outcome.ExitCode} {outcome.Message}");
+
+        var report = new StringBuilder();
+        report.AppendLine(outcome.Completed
+            ? $"「{item.DisplayName}」的卸载程序已结束。"
+            : $"「{item.DisplayName}」卸载未完成：{outcome.Message}");
+        if (preparation is not null)
+        {
+            if (preparation.Any)
+            {
+                report.AppendLine("卸载前处理：" + preparation.SummaryText);
+            }
+            if (preparation.Issues is { Count: > 0 })
+            {
+                report.AppendLine("处理中的问题：" + string.Join("；", preparation.Issues));
+            }
+        }
+        report.Append("卸载后如有残留，可到「残留扫描」页清理。");
+
+        var summary = report.ToString();
+        NotifyHandler(outcome.Completed ? "卸载程序已结束" : "卸载未完成", summary);
+
+        // 5) 重新扫描启动项，让界面反映真实状态（卸载后残留的启动项应当消失）。
+        if (RescanAfterUninstall)
+        {
+            await ScanAsync();
+            StatusText = summary.Replace(Environment.NewLine, " ") + "　（已重新扫描启动项）";
+        }
+        else
+        {
+            StatusText = summary.Replace(Environment.NewLine, " ");
+        }
     }
 
     private void OpenBackupFolder()

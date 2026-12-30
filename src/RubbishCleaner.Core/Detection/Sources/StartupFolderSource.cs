@@ -15,10 +15,13 @@ public sealed class StartupFolderSource : IStartupSource
 
     private readonly string _folder;
 
-    public StartupFolderSource(StartupSourceKind kind)
+    /// <param name="folder">
+    /// 覆盖扫描目录。仅供测试注入临时目录：正常构造时传 null，按 <paramref name="kind"/> 取系统路径。
+    /// </param>
+    public StartupFolderSource(StartupSourceKind kind, string? folder = null)
     {
         Kind = kind;
-        (_folder, Scope) = kind switch
+        var (defaultFolder, scope) = kind switch
         {
             StartupSourceKind.StartupFolderUser => (
                 Path.Combine(
@@ -32,6 +35,9 @@ public sealed class StartupFolderSource : IStartupSource
                 StartupScope.Machine),
             _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "非启动文件夹类型"),
         };
+
+        _folder = string.IsNullOrWhiteSpace(folder) ? defaultFolder : folder;
+        Scope = scope;
     }
 
     public StartupScope Scope { get; }
@@ -50,6 +56,13 @@ public sealed class StartupFolderSource : IStartupSource
             foreach (var file in Directory.EnumerateFiles(_folder))
             {
                 context.CancellationToken.ThrowIfCancellationRequested();
+
+                // desktop.ini 是资源管理器保存文件夹显示设置的隐藏系统文件，不是启动项。
+                // 不过滤它会稳定产生两条「启动项已失效」的疑似残留噪声（沙箱实测）。
+                if (string.Equals(Path.GetFileName(file), "desktop.ini", StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
 
                 var name = Path.GetFileNameWithoutExtension(file);
                 var isLink = file.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase);

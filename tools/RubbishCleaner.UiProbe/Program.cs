@@ -2,6 +2,7 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using RubbishCleaner.App.ViewModels;
 using RubbishCleaner.App.Views;
 
 namespace RubbishCleaner.UiProbe;
@@ -43,6 +44,7 @@ public static class Program
         CheckInstalledAppsTab(tabs);
         CheckSettingsTab(tabs);
         CheckMultiSelect(tabs);
+        CheckCrossPageNavigation(tabs, window);
 
         Console.WriteLine();
         Console.WriteLine(_failed == 0 ? "==> UI 探针全部通过" : $"==> UI 探针失败 {_failed} 项");
@@ -184,6 +186,34 @@ public static class Program
         scroll.ScrollToTop();
         Layout(content, 1200, 1200);
         Check(scroll.ScrollableHeight <= 1, $"窗口够高时不该有多余滚动（ScrollableHeight={scroll.ScrollableHeight:F0}）");
+        Console.WriteLine();
+    }
+
+    // ───────── 跨页联动（v0.9.9）：SelectedTabIndex 与 TabControl 双向绑定 ─────────
+
+    private static void CheckCrossPageNavigation(TabControl tabs, Window window)
+    {
+        Console.WriteLine("[4] 跨页联动");
+        var vm = window.DataContext as MainViewModel;
+        Check(vm is not null, "MainWindow.DataContext 应是 MainViewModel");
+        if (vm is null)
+        {
+            Console.WriteLine();
+            return;
+        }
+
+        vm.AutoLoadOnTabActivated = false;
+
+        Check(tabs.Items.Count == Enum.GetValues<MainTab>().Length,
+            $"页签数与 MainTab 枚举一致（{tabs.Items.Count} vs {Enum.GetValues<MainTab>().Length}）");
+
+        vm.GoToTabCommand.Execute("Leftovers");
+        Check(vm.SelectedTabIndex == (int)MainTab.Leftovers, "GoToTabCommand(\"Leftovers\") 应把 SelectedTabIndex 设成 2");
+        Check(tabs.SelectedIndex == (int)MainTab.Leftovers, "MainTabs.SelectedIndex 应跟随 SelectedTabIndex 绑定变化");
+
+        vm.SelectedTabIndex = (int)MainTab.Startup;
+        Check(tabs.SelectedIndex == 0, "把 SelectedTabIndex 设回 0（启动项检测）应同步 TabControl");
+
         Console.WriteLine();
     }
 

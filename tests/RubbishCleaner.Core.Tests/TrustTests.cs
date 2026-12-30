@@ -100,6 +100,41 @@ public class TrustTableLoaderTests
         Assert.NotEmpty(table.Blacklist);
         Assert.Contains("builtin", table.Source);
     }
+
+    [Fact]
+    public void BuiltInTable_ContainsSignerBlacklist_SoSingleFileCopyKeepsDetection()
+    {
+        // 把 exe 单独拷进虚拟机时没有 Resources\trust-table.json，只剩内置层。
+        // 内置表若只有名字模式，快压这类"进程名正常、只能靠签名识别"的软件会被判「未收录」，
+        // 核心能力直接丢失（沙箱实测）。
+        var table = BuiltInTrustTable.Create();
+
+        Assert.Contains(table.Blacklist, r => r.Type == TrustRuleType.Signer);
+        Assert.Contains(table.Blacklist, r => r.Type == TrustRuleType.Signer && r.Value.Contains("上海广乐"));
+
+        var matcher = new TrustMatcher(table);
+        var result = matcher.Match(
+            @"C:\Program Files (x86)\KuaiZip\KuaiZip.exe",
+            "KuaiZip",
+            "CN=上海广乐网络科技有限公司, O=上海广乐网络科技有限公司, L=上海, C=CN");
+
+        Assert.Equal(TrustVerdict.Malicious, result.Verdict);
+    }
+
+    [Fact]
+    public void BuiltInTable_WhitelistsVmwareToolsSigner()
+    {
+        // Broadcom 收购 VMware 后 vmtoolsd 改为 Broadcom Inc 签名；
+        // 漏掉它会让每台装了 VMware Tools 的虚拟机都稳定误报（沙箱实测 85 分）。
+        var matcher = new TrustMatcher(BuiltInTrustTable.Create());
+
+        var result = matcher.Match(
+            @"C:\Program Files\VMware\VMware Tools\vmtoolsd.exe",
+            "vmtoolsd",
+            "CN=Broadcom Inc., O=Broadcom Inc., C=US");
+
+        Assert.Equal(TrustVerdict.Safe, result.Verdict);
+    }
 }
 
 public class TrustMatcherTests

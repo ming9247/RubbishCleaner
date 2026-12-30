@@ -128,7 +128,7 @@ public class RiskScorerTests
         => Assert.Equal(expected, new RiskScorer().Classify(total));
 
     [Fact]
-    public void Score_WhiteListSuppressesLevelButKeepsRawTotal()
+    public void Score_WhiteList_PullsScoreIntoNormalRangeWithLevel()
     {
         var scorer = new RiskScorer();
         var profile = CreateProfile(trust: TrustVerdict.Safe, processName: "svch0st");
@@ -137,14 +137,17 @@ public class RiskScorerTests
 
         Assert.Equal(RiskLevel.Normal, score.Level);
         Assert.True(score.Suppressed);
-        Assert.True(score.Total > 0); // 原始分数保留，便于用户理解
+        // 等级与分数必须一致：显示「正常」就不能把 100 分留在旁边（沙箱反馈：两套标准并列）
+        Assert.True(score.Total < ScoringWeights.Default.SuspiciousThreshold);
+        Assert.Equal(scorer.Classify(score.Total), score.Level);
     }
 
     [Fact]
-    public void Score_BlackListForcesHighRisk()
+    public void Score_BlackList_ForcesHighRiskLevelAndScore()
     {
         var scorer = new RiskScorer();
-        // 即使特征很少（仅自启动 + 有签名 + 有入口），黑名单也应强制高风险
+        // 即使特征很少（仅自启动 + 有签名 + 有入口），黑名单也应强制高风险；
+        // 分数必须同步抬到高风险区间，否则会出现「60 分却判高风险」的自相矛盾展示。
         var profile = CreateProfile(
             hasVisibleWindow: true, signed: true, hasDesktop: true, hasStartMenu: true,
             trust: TrustVerdict.Malicious, processName: "notepad");
@@ -152,6 +155,8 @@ public class RiskScorerTests
         var score = scorer.Score(profile);
 
         Assert.Equal(RiskLevel.HighRisk, score.Level);
+        Assert.True(score.Total >= ScoringWeights.Default.HighRiskThreshold);
+        Assert.Equal(scorer.Classify(score.Total), score.Level);
     }
 
     [Fact]

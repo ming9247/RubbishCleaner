@@ -209,6 +209,34 @@ public class UninstallResidueScannerTests
     }
 
     [Fact]
+    public async Task ScanAsync_ChineseProductName_MatchesEnglishDataDirectoryViaAlias()
+    {
+        // 沙箱实测：注册表里叫「快压」，它留在 %AppData% 下的目录叫 kuaizip。
+        // 只做"去符号 + 小写"的归一化两者永远对不上，这条最有价值的残留会被整片漏掉。
+        var dataRoot = Path.Combine(Path.GetTempPath(), "RcData_" + Guid.NewGuid().ToString("N")[..8]);
+        var target = Path.Combine(dataRoot, "kuaizip");
+        try
+        {
+            Directory.CreateDirectory(target);
+
+            var result = await Scanner(dataRoot, target).ScanAsync(
+                Snapshot("快压", installLocation: null),
+                Options(extraRoots: [dataRoot]));
+
+            var item = Assert.Single(result.Directories);
+            Assert.Equal(target, item.DirectoryPath, ignoreCase: true);
+            Assert.True(result.HasResidue);
+        }
+        finally
+        {
+            if (Directory.Exists(dataRoot))
+            {
+                Directory.Delete(dataRoot, true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task ScanAsync_UnrelatedDirectory_IsNotMatched()
     {
         var dataRoot = Path.Combine(Path.GetTempPath(), "RcData_" + Guid.NewGuid().ToString("N")[..8]);

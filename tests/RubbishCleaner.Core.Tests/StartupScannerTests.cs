@@ -1,5 +1,6 @@
 using RubbishCleaner.Core.Abstractions;
 using RubbishCleaner.Core.Detection;
+using RubbishCleaner.Core.Detection.Sources;
 using RubbishCleaner.Core.Models;
 using RubbishCleaner.Core.Scoring;
 using RubbishCleaner.Core.Trust;
@@ -264,5 +265,40 @@ public class StartupScannerTests
 
         Assert.NotEmpty(reports);
         Assert.Contains(reports, r => r.Stage == "完成");
+    }
+
+    [Fact]
+    public async Task StartupFolderSource_IgnoresDesktopIni()
+    {
+        // desktop.ini 是资源管理器保存文件夹显示设置的隐藏系统文件，不是启动项。
+        // 不过滤它会稳定产出两条「启动项已失效」的疑似残留噪声（沙箱实测）。
+        var folder = Path.Combine(Path.GetTempPath(), "rc-startup-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "desktop.ini"), "[.ShellClassInfo]");
+            File.WriteAllText(Path.Combine(folder, "NormalApp.exe"), string.Empty);
+
+            var source = new StartupFolderSource(StartupSourceKind.StartupFolderUser, folder);
+            var context = new ScanContext
+            {
+                IsElevated = false,
+                Progress = null,
+                CancellationToken = CancellationToken.None,
+                Signatures = new FakeSignatureProvider(),
+            };
+
+            var result = await source.CollectAsync(context);
+
+            var entry = Assert.Single(result.Entries);
+            Assert.Equal("NormalApp", entry.Name);
+        }
+        finally
+        {
+            if (Directory.Exists(folder))
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
     }
 }

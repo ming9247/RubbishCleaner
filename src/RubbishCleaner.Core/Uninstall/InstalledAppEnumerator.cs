@@ -171,7 +171,13 @@ public sealed class InstalledAppEnumerator
         }
     }
 
-    /// <summary>读取单个条目；不满足"可展示软件"条件时返回 null。</summary>
+    /// <summary>
+    /// 读取单个条目；不满足"可展示软件"条件时返回 null。
+    ///
+    /// <b>为什么有"抢救"逻辑</b>：360 这类软件会刻意用 SystemComponent / ParentKeyName /
+    /// NoRemove 把自己标记成"系统组件 / 不可卸载"，以此阻止第三方工具卸载，但它自己
+    /// 带着真实可用的 uninst.exe。对这类条目做一次抢救，让用户能调用软件自带卸载程序。
+    /// </summary>
     private static InstalledApp? ReadEntry(
         RegistryKey sub,
         string subKeyName,
@@ -183,35 +189,46 @@ public sealed class InstalledAppEnumerator
         var displayName = RegistryTextSanitizer.Clean(sub.GetValue("DisplayName") as string);
         if (displayName is null)
         {
-            return null;   // 无名称的不是可展示软件
-        }
-
-        // 系统组件/补丁：排除，否则列表会被几百条运行库淹没
-        if (sub.GetValue("SystemComponent") is int sc && sc == 1)
-        {
-            return null;
-        }
-
-        // 父级条目（子组件已在主条目中体现）
-        if (!string.IsNullOrWhiteSpace(sub.GetValue("ParentKeyName") as string))
-        {
-            return null;
-        }
-
-        // 明确标记为不可卸载的
-        if (sub.GetValue("NoRemove") is int nr && nr == 1)
-        {
-            return null;
+            return null;   // 无名称的不是可展示软件（这条规则没有任何例外）
         }
 
         var uninstallRaw = sub.GetValue("UninstallString") as string;
         var uninstall = RegistryTextSanitizer.Clean(uninstallRaw);
-        if (uninstall is null)
+        var quietRaw = sub.GetValue("QuietUninstallString") as string;
+        var quiet = RegistryTextSanitizer.Clean(quietRaw);
+
+        // 被厂商刻意隐藏的条目：默认仍过滤，但有机会被抢救回来。
+        var hidden =
+            (sub.GetValue("SystemComponent") is int sc && sc == 1) ||
+            !string.IsNullOrWhiteSpace(sub.GetValue("ParentKeyName") as string) ||
+            (sub.GetValue("NoRemove") is int nr && nr == 1);
+
+        string chosenCommand;
+        if (hidden)
         {
-            return null;   // 没有卸载命令的条目对"卸载工具"无意义
+            if (!TrySalvage(displayName, uninstall, quiet, out chosenCommand))
+            {
+                return null;
+            }
+
+            // 抢救只允许磁盘上真实存在、且不是 Windows 系统组件的卸载器。
+            // System32 里的 exe 几乎都是系统组件，不能因为"恰好能执行"就当软件列出来。
+            var salvageExe = RegistryTextSanitizer.TryExtractExecutable(chosenCommand);
+            if (salvageExe is null || IsInsideWindowsDirectory(salvageExe))
+            {
+                return null;
+            }
+        }
+        else
+        {
+            if (uninstall is null)
+            {
+                return null;   // 普通条目没有卸载命令就对"卸载工具"无意义
+            }
+
+            chosenCommand = uninstall;
         }
 
-        var quietRaw = sub.GetValue("QuietUninstallString") as string;
         var publisherRaw = sub.GetValue("Publisher") as string;
         var locationRaw = sub.GetValue("InstallLocation") as string;
         var versionRaw = sub.GetValue("DisplayVersion") as string;
@@ -234,12 +251,64 @@ public sealed class InstalledAppEnumerator
             RegistryPath = $@"{HiveName(hive)}\{UninstallPath}\{subKeyName}",
             Scope = scope,
             Is32Bit = is32Bit,
-            UninstallCommand = uninstall,
-            QuietUninstallCommand = RegistryTextSanitizer.Clean(quietRaw),
+            UninstallCommand = chosenCommand,
+            QuietUninstallCommand = quiet,
             IsMsi = sub.GetValue("WindowsInstaller") is int wi && wi == 1,
             EstimatedSizeKb = size,
             HasCorruptedText = corrupted,
         };
+    }
+
+    /// <summary>
+    /// "被隐藏但有真实卸载器"的抢救判定（纯逻辑，不读注册表）。
+    ///
+    /// 条件：清洗后仍有 DisplayName；优先 UninstallString，为空则退到 QuietUninstallString；
+    /// 解析出的 exe 必须真实存在于磁盘，命中时通过 <paramref name="chosenCommand"/> 返回选中的命令。
+    ///
+    /// <b>注意</b>：是否位于 Windows 系统目录由调用方 <see cref="ReadEntry"/> 另行判定——
+    /// 这样本方法可以在单测里用系统自带的 notepad.exe 这类真实文件验证 File.Exists 分支。
+    /// </summary>
+    internal static bool TrySalvage(string? displayName, string? uninstall, string? quiet, out string chosenCommand)
+    {
+        chosenCommand = string.Empty;
+
+        if (RegistryTextSanitizer.Clean(displayName) is null)
+        {
+            return false;
+        }
+
+        var command = RegistryTextSanitizer.Clean(uninstall)
+                      ?? RegistryTextSanitizer.Clean(quiet);
+        if (command is null)
+        {
+            return false;
+        }
+
+        var exe = RegistryTextSanitizer.TryExtractExecutable(command);
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+        {
+            return false;
+        }
+
+        chosenCommand = command;
+        return true;
+    }
+
+    /// <summary>路径是否位于 Windows 系统目录（含子目录），带目录边界。</summary>
+    private static bool IsInsideWindowsDirectory(string exePath)
+    {
+        var windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+        if (string.IsNullOrWhiteSpace(windows))
+        {
+            return false;
+        }
+
+        // 统一分隔符后再比较，避免注册表里偶见的 '/' 绕过边界检查。
+        var normalized = exePath.Replace('/', Path.DirectorySeparatorChar);
+        var root = windows.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                          .Replace('/', Path.DirectorySeparatorChar);
+
+        return normalized.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool IsCorrupted(string? raw, string? cleaned)

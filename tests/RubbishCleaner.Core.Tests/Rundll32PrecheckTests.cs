@@ -50,9 +50,17 @@ public class Rundll32PrecheckTests
     [Fact]
     public void Rundll32WithMissingDll_IsBlocked()
     {
-        // 实测场景：NVIDIA InstallerCore 目录已被删除，但注册表条目还在
+        // 实测场景：卸载器 DLL 所在目录已被删除，但注册表条目还在。
+        // 用随机临时路径而不是写死 NVIDIA 的真实路径：本机真装了 NVIDIA 时，
+        // 写死的那个文件可能恰恰存在，测试就会变成"看机器脸色"的偶发失败。
+        var missingDll = Path.Combine(
+            Path.GetTempPath(),
+            "rc-missing-" + Guid.NewGuid().ToString("N")[..8],
+            "NVI2.DLL");
+        Assert.False(File.Exists(missingDll));
+
         var command = @"""C:\Windows\SysWOW64\RunDll32.EXE"" "
-                      + @"""C:\Program Files\NVIDIA Corporation\Installer2\InstallerCore\NVI2.DLL"","
+                      + $"\"{missingDll}\","
                       + "UninstallPackage Display.Driver";
 
         var result = UninstallPrechecker.Check(App(command));

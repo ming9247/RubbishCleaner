@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Windows.Input;
 using RubbishCleaner.App.Infrastructure;
 using RubbishCleaner.Common.Logging;
+using RubbishCleaner.Core.Leftover;
 using RubbishCleaner.Core.Models;
 using RubbishCleaner.Core.Uninstall;
 
@@ -160,6 +161,16 @@ public sealed class AppsViewModel : ObservableObject
         (title, message) => System.Windows.MessageBox.Show(
             message, title, System.Windows.MessageBoxButton.OK, System.Windows.MessageBoxImage.Information);
 
+    /// <summary>
+    /// 卸载前准备动作：结束相关进程、禁用相关计划任务（v0.9.8）。
+    ///
+    /// 可注入以便测试；默认 null 表示"不做准备"，保持老行为。
+    /// 生产路径由 <see cref="MainViewModel"/> 在组装时设置为真实的
+    /// <c>UninstallPreparationService</c>。360 这类有守护进程/自保护的产品，
+    /// 不先结束进程就调用自带卸载器往往会失败或留下孤儿项。
+    /// </summary>
+    public Func<InstalledApp, UninstallPreparationResult>? PreparationHandler { get; set; }
+
     public ObservableCollection<AppItemViewModel> Apps { get; } = [];
 
     public ObservableCollection<AppItemViewModel> FilteredApps { get; } = [];
@@ -180,8 +191,20 @@ public sealed class AppsViewModel : ObservableObject
     public bool HasLoaded
     {
         get => _hasLoaded;
-        private set => SetProperty(ref _hasLoaded, value);
+        private set
+        {
+            if (SetProperty(ref _hasLoaded, value))
+            {
+                OnPropertyChanged(nameof(ShowFilterEmpty));
+            }
+        }
     }
+
+    /// <summary>是否输入了搜索关键词（控制「清空」按钮是否显示）。</summary>
+    public bool HasFilter => !string.IsNullOrWhiteSpace(FilterText);
+
+    /// <summary>列表里有软件，但搜索没有命中（v0.9.9）。</summary>
+    public bool ShowFilterEmpty => Apps.Count > 0 && FilteredApps.Count == 0;
 
     public string StatusText
     {
@@ -208,6 +231,7 @@ public sealed class AppsViewModel : ObservableObject
         {
             if (SetProperty(ref _filterText, value))
             {
+                OnPropertyChanged(nameof(HasFilter));
                 ApplyFilter();
             }
         }
@@ -249,6 +273,45 @@ public sealed class AppsViewModel : ObservableObject
             ? [.. _selectedApps]
             : Selected is null ? [] : [Selected];
 
+    /// <summary>
+    /// 按名字在当前筛选结果里找最像的一条（v0.9.9 跨页跳转用）。
+    /// 先比归一化后的全等，再比包含关系——与残留判定用同一套归一化，不会因为空格/括号对不上。
+    /// </summary>
+    public AppItemViewModel? FindBestMatch(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return null;
+        }
+
+        var target = SoftwareNameNormalizer.Normalize(name);
+        if (target.Length == 0)
+        {
+            return null;
+        }
+
+        foreach (var app in FilteredApps)
+        {
+            if (SoftwareNameNormalizer.Normalize(app.DisplayName) == target)
+            {
+                return app;
+            }
+        }
+
+        foreach (var app in FilteredApps)
+        {
+            var candidate = SoftwareNameNormalizer.Normalize(app.DisplayName);
+            if (candidate.Length >= 2
+                && (candidate.Contains(target, StringComparison.Ordinal)
+                    || target.Contains(candidate, StringComparison.Ordinal)))
+            {
+                return app;
+            }
+        }
+
+        return null;
+    }
+
     public AppItemViewModel? Selected
     {
         get => _selected;
@@ -271,6 +334,11 @@ public sealed class AppsViewModel : ObservableObject
         try
         {
             var result = await Task.Run(() => _enumerate()).ConfigureAwait(true);
+
+            // v0.9.9：刷新会换掉整批 AppItemViewModel，旧的选择引用必须一起清掉——
+            // 否则「卸载选中的 N 个软件」会对着一批已不在列表里的旧对象生效。
+            SetSelection([]);
+            Selected = null;
 
             Apps.Clear();
             foreach (var app in result.Apps)
@@ -363,6 +431,7 @@ public sealed class AppsViewModel : ObservableObject
         // 3) 逐个执行：必须等上一个卸载程序结束后再启动下一个。
         var completed = new List<string>();
         var failed = new List<string>();
+        var preparationNotes = new List<string>();
         for (var index = 0; index < runnable.Count; index++)
         {
             var item = runnable[index];
@@ -380,13 +449,48 @@ public sealed class AppsViewModel : ObservableObject
                 Log.Warn($"卸载前快照失败（不影响卸载）：{ex.Message}");
             }
 
-            StatusText = captured
-                ? $"已记录「{item.DisplayName}」的卸载前状态{progress}，正在等待卸载程序结束…"
-                : $"正在等待「{item.DisplayName}」的卸载程序结束{progress}…";
+            // 卸载前准备：先结束相关进程、禁用相关计划任务（v0.9.8）。
+            // 360 这类产品有守护进程与自保护，不先处理，自带卸载器往往卸不干净甚至启动即失败。
+            // 准备本身失败不阻塞卸载——用户的目的是卸软件，把问题记进汇总即可。
+            UninstallPreparationResult? preparation = null;
+            if (PreparationHandler is not null)
+            {
+                try
+                {
+                    preparation = PreparationHandler(item.App);
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"卸载前准备失败（不影响卸载）：{ex.Message}");
+                }
+            }
+
+            var preparationSuffix = preparation is { Any: true }
+                ? $"（{preparation.SummaryText}）"
+                : string.Empty;
+            StatusText = (captured
+                    ? $"已记录「{item.DisplayName}」的卸载前状态{progress}，正在等待卸载程序结束…"
+                    : $"正在等待「{item.DisplayName}」的卸载程序结束{progress}…")
+                + preparationSuffix;
 
             var outcome = await Task.Run(() => _execute(item.App.UninstallCommand)).ConfigureAwait(true);
 
             Log.Info($"卸载 {item.DisplayName}：Started={outcome.Started} Completed={outcome.Completed} Exit={outcome.ExitCode} {outcome.Message}");
+
+            if (preparation is not null)
+            {
+                if (preparation.Any)
+                {
+                    preparationNotes.Add($"{item.DisplayName}：{preparation.SummaryText}");
+                }
+                if (preparation.Issues is { Count: > 0 })
+                {
+                    foreach (var issue in preparation.Issues)
+                    {
+                        preparationNotes.Add($"{item.DisplayName}：{issue}");
+                    }
+                }
+            }
 
             if (outcome.Completed)
             {
@@ -405,7 +509,7 @@ public sealed class AppsViewModel : ObservableObject
         // 4) 收尾：列表刷新一次（卸载后软件可能已消失），再给一条汇总。
         await RefreshAsync();
 
-        var summary = BuildSummary(completed, failed, skipped, runnable.Count);
+        var summary = BuildSummary(completed, failed, skipped, runnable.Count, preparationNotes);
         StatusText = summary;
         NotifyHandler(runnable.Count == 1
                 ? (failed.Count == 0 ? "卸载程序已结束" : "卸载未完成")
@@ -454,7 +558,8 @@ public sealed class AppsViewModel : ObservableObject
         }
 
         builder.AppendLine();
-        builder.Append("接下来由各软件自己的卸载程序接管，请按提示完成。本工具不会替你强制删除任何文件。");
+        builder.AppendLine("执行前会先结束这些软件正在运行的相关进程，并禁用其相关计划任务（任务只禁用、不删除，之后可在「任务计划程序」里重新启用）——这一步是为了让自带卸载程序能正常完成。");
+        builder.AppendLine("接下来由各软件自己的卸载程序接管，请按提示完成。本工具不会替你强制删除任何文件。");
         return builder.ToString();
     }
 
@@ -463,7 +568,8 @@ public sealed class AppsViewModel : ObservableObject
         IReadOnlyList<string> completed,
         IReadOnlyList<string> failed,
         IReadOnlyList<string> skipped,
-        int attempted)
+        int attempted,
+        IReadOnlyList<string>? preparationNotes = null)
     {
         var builder = new System.Text.StringBuilder();
         if (attempted == 1)
@@ -496,6 +602,16 @@ public sealed class AppsViewModel : ObservableObject
             foreach (var item in skipped)
             {
                 builder.AppendLine("· " + item);
+            }
+        }
+
+        if (preparationNotes is { Count: > 0 })
+        {
+            builder.AppendLine();
+            builder.AppendLine("卸载前处理：");
+            foreach (var note in preparationNotes)
+            {
+                builder.AppendLine("· " + note);
             }
         }
 
@@ -548,5 +664,7 @@ public sealed class AppsViewModel : ObservableObject
                 FilteredApps.Add(app);
             }
         }
+
+        OnPropertyChanged(nameof(ShowFilterEmpty));
     }
 }

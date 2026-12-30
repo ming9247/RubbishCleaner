@@ -286,7 +286,7 @@ public sealed class StartupScanner
 
         if (profile.Score.Suppressed)
         {
-            list.Add(Evidence.Info("TRUST_SUPPRESSED", "命中白名单，已压制风险等级（保留原始分数供参考）"));
+            list.Add(Evidence.Info("TRUST_SUPPRESSED", "命中白名单，风险等级与分数一并按「正常」压制"));
         }
 
         // 托盘图标无法判定，显式告知用户，避免"为什么没有这一项"的困惑。

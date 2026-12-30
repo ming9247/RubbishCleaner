@@ -110,16 +110,20 @@ public sealed class RiskScorer
 
         var level = Classify(total);
 
-        // 白名单压制：微软签名 / 系统目录等命中白名单时强制归为正常，避免误杀正规软件。
+        // 白/黑名单覆盖结论时，分数必须跟着走。
+        // 只改标签会留下"85 分却显示正常"这类自相矛盾的行，用户一眼就能看出两套标准。
         var suppressed = false;
         if (profile.Trust == TrustVerdict.Safe && level != RiskLevel.Normal)
         {
             level = RiskLevel.Normal;
+            total = Math.Min(total, _weights.SuspiciousThreshold - 1);
             suppressed = true;
         }
         else if (profile.Trust == TrustVerdict.Malicious)
         {
+            // 黑名单是明确的"已确认"：等级与分数一起抬到高风险区间，避免"60 分却判高风险"。
             level = RiskLevel.HighRisk;
+            total = Math.Max(total, _weights.HighRiskThreshold);
         }
 
         return new RiskScore(total, level, items, suppressed);

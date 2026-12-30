@@ -315,12 +315,19 @@ public sealed class LeftoversViewModel : ObservableObject
             if (SetProperty(ref _hasScanned, value))
             {
                 OnPropertyChanged(nameof(ShowEmptyState));
+                OnPropertyChanged(nameof(ShowFilterEmpty));
             }
         }
     }
 
     /// <summary>空状态提示：没扫描过与扫描后无结果，要说不同的话。</summary>
     public bool ShowEmptyState => !HasScanned;
+
+    /// <summary>
+    /// 扫过且有结果，但被当前筛选条件筛空了（v0.9.9）。
+    /// 没有这条时用户会看到列表区一片空白、只剩统计还写着"共 N 项"，以为界面坏了。
+    /// </summary>
+    public bool ShowFilterEmpty => HasScanned && Items.Count > 0 && FilteredItems.Count == 0;
 
     public string StatusText
     {
@@ -556,6 +563,7 @@ public sealed class LeftoversViewModel : ObservableObject
 
         Items.Clear();
         FilteredItems.Clear();
+        Selected = null;
 
         foreach (var item in result.Directories)
         {
@@ -616,6 +624,7 @@ public sealed class LeftoversViewModel : ObservableObject
         StatusText = "正在扫描残留…";
         Items.Clear();
         FilteredItems.Clear();
+        Selected = null;   // v0.9.9：清清单后旧选择已不存在，必须松开。
         OnPropertyChanged(nameof(TotalCount));
         OnPropertyChanged(nameof(CleanableCount));
         OnPropertyChanged(nameof(TotalBytes));
@@ -976,6 +985,8 @@ public sealed class LeftoversViewModel : ObservableObject
 
             FilteredItems.Add(item);
         }
+
+        OnPropertyChanged(nameof(ShowFilterEmpty));
     }
 
     private void OpenContainingFolder(object? parameter)

@@ -3,6 +3,7 @@ using System.Text;
 using RubbishCleaner.App.Infrastructure;
 using RubbishCleaner.Core.Detection;
 using RubbishCleaner.Core.Models;
+using RubbishCleaner.Core.Scoring;
 using RubbishCleaner.Core.Trust;
 
 namespace RubbishCleaner.App.Tests;
@@ -94,6 +95,7 @@ public class RealScanIntegrationTests
     public async Task RealScan_NotApplicableRules_NeverContributeScore()
     {
         var result = await ScanAsync();
+        var weights = ScoringWeights.Default;
 
         foreach (var profile in result.Profiles)
         {
@@ -101,7 +103,20 @@ public class RealScanIntegrationTests
                 .Where(i => i.Hit && !i.NotApplicable)
                 .Sum(i => i.Weight);
 
-            Assert.Equal(Math.Clamp(expected, 0, 100), profile.Score.Total);
+            expected = Math.Clamp(expected, 0, 100);
+
+            // 白/黑名单会覆盖结论，分数随之调整（等级与分数必须一致）：
+            // 白名单压到「疑似」阈值以下，黑名单至少抬到「高风险」阈值。
+            if (profile.Trust == TrustVerdict.Safe)
+            {
+                expected = Math.Min(expected, weights.SuspiciousThreshold - 1);
+            }
+            else if (profile.Trust == TrustVerdict.Malicious)
+            {
+                expected = Math.Max(expected, weights.HighRiskThreshold);
+            }
+
+            Assert.Equal(expected, profile.Score.Total);
         }
     }
 

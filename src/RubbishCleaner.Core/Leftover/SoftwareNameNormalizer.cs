@@ -42,6 +42,21 @@ public static class SoftwareNameNormalizer
     }
 
     /// <summary>
+    /// 已知产品的"中英文名别名"。
+    ///
+    /// <para><b>为什么需要</b>：注册表里的软件名是中文（"快压"），而它写进磁盘的目录名
+    /// 是英文（<c>%AppData%\kuaizip</c>）。归一化只做"去掉非字母数字 + 转小写"，
+    /// 两者永远对不上，于是卸载后会漏掉这条最有价值的残留（沙箱实测）。</para>
+    ///
+    /// <para>只收录<b>确有实测证据</b>的别名，不做泛化推测：命名不透明的产品太多，
+    /// 按猜测映射会把不相关目录认领成残留。新增时两边都写，映射是双向的。</para>
+    /// </summary>
+    private static readonly (string Name, string Alias)[] ProductAliases =
+    [
+        ("快压", "kuaizip"),
+    ];
+
+    /// <summary>
     /// 生成可比较变体：完整归一化形式，以及去掉末尾"数字+点"版本段后的形式。
     ///
     /// 例："Adobe After Effects 2023" → [「adobeaftereffects2023」, 「adobeaftereffects」]
@@ -62,7 +77,45 @@ public static class SoftwareNameNormalizer
             return [];
         }
 
-        var result = new List<string>(2) { full };
+        var result = new List<string>(4);
+        AddVariants(result, full);
+
+        // 中英文名别名：注册表写"快压"，磁盘目录叫 kuaizip，只做归一化永远对不上。
+        // 双向补齐，保证"刚卸载快压"能认出 %AppData%\kuaizip。
+        foreach (var (name, alias) in ProductAliases)
+        {
+            var normalizedName = Normalize(name);
+            var normalizedAlias = Normalize(alias);
+
+            if (normalizedName.Length < 2 || normalizedAlias.Length < 2)
+            {
+                continue;
+            }
+
+            if (full.Contains(normalizedName, StringComparison.Ordinal))
+            {
+                AddVariants(result, full.Replace(normalizedName, normalizedAlias, StringComparison.Ordinal));
+            }
+            else if (full.Contains(normalizedAlias, StringComparison.Ordinal))
+            {
+                AddVariants(result, full.Replace(normalizedAlias, normalizedName, StringComparison.Ordinal));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 把一个已归一化的名字展开成可比较变体（自身 + 去掉末尾版本数字的形式）。
+    /// </summary>
+    private static void AddVariants(List<string> result, string full)
+    {
+        if (full.Length < 2 || result.Contains(full, StringComparer.Ordinal))
+        {
+            return;
+        }
+
+        result.Add(full);
 
         var end = full.Length;
         while (end > 0 && char.IsDigit(full[end - 1]))
@@ -74,13 +127,12 @@ public static class SoftwareNameNormalizer
         if (end >= 3 && end < full.Length)
         {
             var trimmed = full[..end];
-            if (!string.Equals(trimmed, full, StringComparison.Ordinal))
+            if (!string.Equals(trimmed, full, StringComparison.Ordinal)
+                && !result.Contains(trimmed, StringComparer.Ordinal))
             {
                 result.Add(trimmed);
             }
         }
-
-        return result;
     }
 
     /// <summary>

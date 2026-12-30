@@ -7,6 +7,8 @@
     { "type": "signer", "value": "Microsoft® Windows® Operating System", "note": "Windows 组件" },
 
     { "type": "signer", "value": "Autodesk", "note": "Autodesk 正规厂商签名（AdskAccessService 等无界面自启动云服务）" },
+    { "type": "signer", "value": "Broadcom Inc", "note": "Broadcom 正规厂商签名（含 VMware Tools，vmtoolsd 自启动服务）" },
+    { "type": "signer", "value": "VMware, Inc.", "note": "VMware 正规厂商签名（VMware Tools 旧证书）" },
     { "type": "signer", "value": "Tencent Technology", "note": "腾讯正规厂商签名" },
     { "type": "signer", "value": "ByteDance", "note": "字节跳动正规厂商签名" },
     { "type": "signer", "value": "NVIDIA Corporation", "note": "NVIDIA 正规厂商签名" },
