@@ -9,6 +9,7 @@ obj/
 *.sln.docstates
 .vs/
 publish/
+publish-*/
 dist/
 TestResults/
 *.trx
@@ -23,6 +24,7 @@ TestResults/
 # ---------- 本地运行产物 ----------
 logs/
 *.log
+*.out
 
 # ---------- 代码签名私钥（绝不入库）----------
 certs/
@@ -30,7 +32,10 @@ certs/
 *.cer
 *.p12
 
-work-logs/tmp/
-
+/work-logs/
 # 脚本里路径拼接失误产生的空目录（见 work-logs 记录），不纳入版本库
 undefined/
+
+# ---------- GitHub 本地令牌（绝不入库）----------
+github-token.local.json
+*.token.local.json
