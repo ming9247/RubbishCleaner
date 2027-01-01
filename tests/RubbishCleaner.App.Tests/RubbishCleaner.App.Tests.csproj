@@ -37,6 +37,12 @@
     <None Include="..\..\src\RubbishCleaner.App\Themes\Styles.xaml"
           Link="Xaml\Styles.xaml"
           CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\RubbishCleaner.App\Views\LeftoversView.xaml"
+          Link="Xaml\LeftoversView.xaml"
+          CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\RubbishCleaner.App\Views\DiskSpaceCleanupView.xaml"
+          Link="Xaml\DiskSpaceCleanupView.xaml"
+          CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

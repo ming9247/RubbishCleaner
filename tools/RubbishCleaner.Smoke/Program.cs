@@ -15,6 +15,11 @@ internal static class Program
 {
     private static async Task<int> Main(string[] args)
     {
+        if (args.Contains("--disk-cleanup", StringComparer.OrdinalIgnoreCase))
+        {
+            return await RunDiskCleanupAsync(args.Contains("--json", StringComparer.OrdinalIgnoreCase)).ConfigureAwait(false);
+        }
+
         var jsonMode = args.Contains("--json", StringComparer.OrdinalIgnoreCase);
         var top = ReadIntArg(args, "--top") ?? 20;
 
@@ -144,5 +149,84 @@ internal static class Program
     {
         var index = Array.FindIndex(args, a => string.Equals(a, name, StringComparison.OrdinalIgnoreCase));
         return index >= 0 && index + 1 < args.Length && int.TryParse(args[index + 1], out var value) ? value : null;
+    }
+
+    private static async Task<int> RunDiskCleanupAsync(bool jsonMode)
+    {
+        try
+        {
+            var drive = new DriveInfo("C:\\");
+            var isElevated = RubbishCleaner.Common.Win32.PrivilegeHelper.IsElevated;
+            var scanner = new RubbishCleaner.Core.DiskCleanup.DiskCleanupScanner();
+
+            if (!jsonMode)
+            {
+                Console.WriteLine("RubbishCleaner 磁盘空间清理 —— 只读冒烟（绝不删除、移动文件或修改计划任务）");
+                Console.WriteLine($"权限：{(isElevated ? "管理员" : "标准用户（部分系统目录项会显示阻塞原因）")}");
+                Console.WriteLine($"C 盘可用空间：{RubbishCleaner.Common.Formatting.ByteSize.Format(drive.AvailableFreeSpace)} / {RubbishCleaner.Common.Formatting.ByteSize.Format(drive.TotalSize)}");
+                Console.WriteLine(new string('=', 78));
+            }
+
+            var items = await scanner.ScanAsync().ConfigureAwait(false);
+
+            if (jsonMode)
+            {
+                var payload = items.Select(i => new
+                {
+                    group = i.Group.ToString(),
+                    name = i.DisplayName,
+                    path = i.TargetPath,
+                    bytes = i.TotalBytes,
+                    fileCount = i.FileCount,
+                    action = i.ActionKind.ToString(),
+                    defaultSelected = i.DefaultSelected && i.CanSelect,
+                    blockReason = i.BlockReason,
+                });
+                Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(payload, new System.Text.Json.JsonSerializerOptions
+                {
+                    WriteIndented = true,
+                    Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+                }));
+                return 0;
+            }
+
+            long permAll = 0, recycleAll = 0, permDefault = 0, recycleDefault = 0;
+            foreach (var descriptor in RubbishCleaner.Core.DiskCleanup.DiskCleanupGroupDescriptor.All)
+            {
+                var groupItems = items.Where(i => i.Group == descriptor.Group).ToList();
+                Console.WriteLine();
+                Console.WriteLine($"[{descriptor.Name}] 共 {groupItems.Count} 项，{RubbishCleaner.Common.Formatting.ByteSize.Format(groupItems.Sum(i => i.TotalBytes))}（默认整组勾选：{(descriptor.DefaultGroupSelected ? "是" : "否")}）");
+                foreach (var item in groupItems)
+                {
+                    var actionLabel = item.ActionKind switch
+                    {
+                        RubbishCleaner.Core.DiskCleanup.CleanupActionKind.PermanentDelete => "彻底清理",
+                        RubbishCleaner.Core.DiskCleanup.CleanupActionKind.OfficialCliClean => "官方命令/降级彻底清理",
+                        RubbishCleaner.Core.DiskCleanup.CleanupActionKind.RecycleBinMove => "移入回收站",
+                        _ => "禁用计划任务",
+                    };
+                    var block = item.BlockReason is null ? "" : $" | 不可勾选原因：{item.BlockReason}";
+                    Console.WriteLine($"  - {item.DisplayName} | {actionLabel} | {RubbishCleaner.Common.Formatting.ByteSize.Format(item.TotalBytes)} | 默认勾选：{(item.DefaultSelected && item.CanSelect ? "是" : "否")}{block}");
+                    Console.WriteLine($"    路径：{item.TargetPath}");
+                }
+            }
+
+            permAll = items.Where(i => i.CanSelect && i.ActionKind is RubbishCleaner.Core.DiskCleanup.CleanupActionKind.PermanentDelete or RubbishCleaner.Core.DiskCleanup.CleanupActionKind.OfficialCliClean).Sum(i => i.TotalBytes);
+            recycleAll = items.Where(i => i.CanSelect && i.ActionKind == RubbishCleaner.Core.DiskCleanup.CleanupActionKind.RecycleBinMove).Sum(i => i.TotalBytes);
+            permDefault = items.Where(i => i.DefaultSelected && i.CanSelect && i.ActionKind is RubbishCleaner.Core.DiskCleanup.CleanupActionKind.PermanentDelete or RubbishCleaner.Core.DiskCleanup.CleanupActionKind.OfficialCliClean).Sum(i => i.TotalBytes);
+            recycleDefault = items.Where(i => i.DefaultSelected && i.CanSelect && i.ActionKind == RubbishCleaner.Core.DiskCleanup.CleanupActionKind.RecycleBinMove).Sum(i => i.TotalBytes);
+
+            Console.WriteLine();
+            Console.WriteLine(new string('=', 78));
+            Console.WriteLine($"可清理合计：彻底清理 {RubbishCleaner.Common.Formatting.ByteSize.Format(permAll)}；移入回收站 {RubbishCleaner.Common.Formatting.ByteSize.Format(recycleAll)}");
+            Console.WriteLine($"默认勾选合计：彻底清理 {RubbishCleaner.Common.Formatting.ByteSize.Format(permDefault)}；移入回收站 {RubbishCleaner.Common.Formatting.ByteSize.Format(recycleDefault)}");
+            Console.WriteLine("只读冒烟完成：本次运行未删除、未移动任何文件，未修改任何计划任务。");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"磁盘清理冒烟失败：{ex.Message}");
+            return 1;
+        }
     }
 }

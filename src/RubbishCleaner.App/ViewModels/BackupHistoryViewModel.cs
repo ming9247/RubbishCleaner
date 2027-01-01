@@ -13,7 +13,11 @@ public sealed class BackupHistoryItemViewModel(BackupHistoryEntry entry)
     public BackupHistoryEntry Entry { get; } = entry;
 
     /// <summary>展示名：备份里的 DisplayName，退回文件名。</summary>
-    public string DisplayName => Entry.DisplayName ?? Entry.FileName;
+    public string DisplayName => Entry.Kind == BackupHistoryKind.ScheduledTaskState
+        ? (Entry.DisplayName ?? "计划任务状态") + "（计划任务状态）"
+        : Entry.DisplayName ?? Entry.FileName;
+
+    public string KindLabel => Entry.Kind == BackupHistoryKind.ScheduledTaskState ? "计划任务" : "注册表";
 
     /// <summary>完整键路径（物理路径形态，与 .reg 段头一致）。</summary>
     public string KeyPath => Entry.KeyPath;
@@ -90,8 +94,11 @@ public sealed class BackupHistoryViewModel : ObservableObject
     /// </summary>
     public Func<BackupHistoryItemViewModel, bool> ConfirmRollback { get; set; } = item =>
         DialogOwner.ShowMessageBox(
-            $"将把已删除的注册表键原样写回：\n\n{item.KeyPath}\n\n" +
-            "执行前会检查目标键是否已被重建：若已重建会拒绝回滚。\n确定继续吗？",
+            item.Entry.Kind == BackupHistoryKind.ScheduledTaskState
+                ? $"将恢复以下计划任务的启用状态（优先使用 schtasks /ENABLE）：\n\n{item.KeyPath}\n\n" +
+                  "恢复前会重新检查任务当前状态；仅当任务已不存在且您另行确认允许重建时才会用备份 XML 重建。\n确定继续吗？"
+                : $"将把已删除的注册表键原样写回：\n\n{item.KeyPath}\n\n" +
+                  "执行前会检查目标键是否已被重建：若已重建会拒绝回滚。\n确定继续吗？",
             "确认回滚", System.Windows.MessageBoxButton.OKCancel,
             System.Windows.MessageBoxImage.Warning, System.Windows.MessageBoxResult.Cancel)
         == System.Windows.MessageBoxResult.OK;
@@ -160,14 +167,16 @@ public sealed class BackupHistoryViewModel : ObservableObject
                 return IsBusy ? "正在读取备份…" : "还没有备份文件（清理孤儿条目时会自动生成）";
             }
 
-            return $"共 {Entries.Count} 个备份，其中 {Entries.Count(e => e.CanRollback)} 个可回滚。" +
-                   "回滚会把已删除的注册表键原样写回。";
+            var taskCount = Entries.Count(e => e.Entry.Kind == BackupHistoryKind.ScheduledTaskState);
+            var suffix = taskCount > 0 ? $"（含 {taskCount} 个计划任务状态备份）" : "";
+            return $"共 {Entries.Count} 个备份{suffix}，其中 {Entries.Count(e => e.CanRollback)} 个可回滚。" +
+                   "回滚会把删除前的状态写回。";
         }
     }
 
     /// <summary>回滚是这一页唯一的写操作，UI 上必须常驻说明（与 v0.5 的只读承诺并列）。</summary>
     public string RollbackNotice =>
-        "回滚 = 把已删除的注册表键原样写回（reg import）。执行前会检查目标键是否已被重建：若已重建会拒绝，避免覆盖新内容。";
+        "注册表回滚 = reg import 原样写回（键已重建时拒绝，避免覆盖新内容）。计划任务恢复 = schtasks /ENABLE 恢复启用；任务已被移除时不会自动重建。";
 
     public async Task RefreshAsync()
     {

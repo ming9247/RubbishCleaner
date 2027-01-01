@@ -130,7 +130,7 @@ public class XamlLayoutTests
     [Theory]
     [InlineData("启动项检测")]
     [InlineData("已安装软件")]
-    [InlineData("残留扫描")]
+    [InlineData("卸载残留")]
     [InlineData("备份历史")]
     public void ListBackedTabs_AreNotWrappedInScrollViewer(string header)
     {

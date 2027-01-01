@@ -135,7 +135,7 @@ public sealed class LeftoverCleaner
     /// 注意这里<b>没有</b>"失败就永久删除"的兜底分支，也没有绕过回收站的选项——
     /// 这是刻意留下的空洞：清理残留永远不该是不可逆的。
     /// </summary>
-    public IReadOnlyList<LeftoverCleanupResult> Execute(LeftoverCleanupPlan plan, IProgress<string>? progress = null)
+    public IReadOnlyList<LeftoverCleanupResult> Execute(LeftoverCleanupPlan plan, IProgress<string>? progress = null, Func<string, bool>? isClaimedNow = null)
     {
         ArgumentNullException.ThrowIfNull(plan);
 
@@ -148,6 +148,19 @@ public sealed class LeftoverCleaner
             if (!_directoryExists(target.DirectoryPath))
             {
                 results.Add(new LeftoverCleanupResult(target, false, "目录已不存在，已跳过"));
+                continue;
+            }
+
+            var guardReason = LeftoverSafetyGuard.Check(target.DirectoryPath, null);
+            if (guardReason is not null)
+            {
+                results.Add(new LeftoverCleanupResult(target, false, $"执行前安全复核未通过：{guardReason}"));
+                continue;
+            }
+
+            if (isClaimedNow?.Invoke(target.DirectoryPath) == true)
+            {
+                results.Add(new LeftoverCleanupResult(target, false, "执行前复核：该目录已被当前已安装软件认领，已跳过"));
                 continue;
             }
 

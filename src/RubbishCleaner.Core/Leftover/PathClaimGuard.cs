@@ -8,7 +8,7 @@ namespace RubbishCleaner.Core.Leftover;
 /// </summary>
 public static class PathClaimGuard
 {
-    private const int MinimumClaimDepth = 3;
+    private const int MinimumClaimDepth = 2;
 
     private static readonly HashSet<string> NonClaimableLeafNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -24,6 +24,12 @@ public static class PathClaimGuard
         foreach (var app in apps)
         {
             AddClaim(claims, app.InstallLocation);
+
+            var iconExe = ExtractExecutableFromDisplayIcon(app.DisplayIcon);
+            if (!string.IsNullOrWhiteSpace(iconExe) && Path.IsPathRooted(iconExe))
+            {
+                AddClaim(claims, Path.GetDirectoryName(iconExe));
+            }
 
             var exe = RegistryTextSanitizer.TryExtractExecutable(app.UninstallCommand);
             if (!string.IsNullOrWhiteSpace(exe) && Path.IsPathRooted(exe))
@@ -65,6 +71,13 @@ public static class PathClaimGuard
             return;
         }
 
+        var root = Path.GetPathRoot(trimmed);
+        if (!string.IsNullOrEmpty(root)
+            && string.Equals(trimmed.TrimEnd(Path.DirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar), StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         var segments = trimmed.Split(Path.DirectorySeparatorChar, StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length < MinimumClaimDepth || NonClaimableLeafNames.Contains(Path.GetFileName(trimmed)))
         {
@@ -98,5 +111,33 @@ public static class PathClaimGuard
         }
 
         return false;
+    }
+
+    public static string? ExtractExecutableFromDisplayIcon(string? displayIcon)
+    {
+        if (string.IsNullOrWhiteSpace(displayIcon))
+        {
+            return null;
+        }
+
+        var text = displayIcon.Trim();
+        if (text.StartsWith('"'))
+        {
+            var close = text.IndexOf('"', 1);
+            if (close > 1)
+            {
+                text = text[1..close];
+            }
+        }
+
+        var exeIndex = text.IndexOf(".exe", StringComparison.OrdinalIgnoreCase);
+        if (exeIndex > 0)
+        {
+            return text[..(exeIndex + 4)];
+        }
+
+        var comma = text.IndexOf(',');
+        var candidate = (comma > 0 ? text[..comma] : text).Trim().Trim('"');
+        return candidate.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? candidate : null;
     }
 }

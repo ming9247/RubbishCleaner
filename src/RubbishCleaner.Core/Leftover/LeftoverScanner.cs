@@ -209,6 +209,18 @@ public sealed class LeftoverScanner : ILeftoverScanner
                 AddClaim(claims, extra);
             }
 
+            if (options.ClaimIndex is not null)
+            {
+                foreach (var extra in options.ClaimIndex.PathClaims)
+                {
+                    AddClaim(claims, extra);
+                }
+            }
+
+            bool IsClaimedDirectory(string directory)
+                => IsClaimed(directory, claims)
+                   || (options.ClaimIndex?.MatchesInstallToken(Path.GetFileName(directory)) ?? false);
+
             var vendorTokens = BuildVendorTokens(options.InstalledApps);
 
             // ---------- 阶段 2：找孤儿卸载程序 ----------
@@ -240,7 +252,7 @@ public sealed class LeftoverScanner : ILeftoverScanner
                         continue;
                     }
 
-                    if (IsClaimed(directory, claims) || IsExcluded(directory, options))
+                    if (IsClaimedDirectory(directory) || IsExcluded(directory, options))
                     {
                         continue;
                     }
@@ -258,7 +270,7 @@ public sealed class LeftoverScanner : ILeftoverScanner
 
             // ---------- 阶段 3：与失效启动项交叉验证 ----------
             progress?.Report(new LeftoverScanProgress("正在核对失效启动项的落点…", 2, roots.Count));
-            var startupTrails = BuildStartupTrails(options.StartupProfiles, claims, options, degraded);
+            var startupTrails = BuildStartupTrails(options.StartupProfiles, claims, options, degraded, IsClaimedDirectory);
 
             // ---------- 阶段 4：合并、去重、算大小 ----------
             progress?.Report(new LeftoverScanProgress("正在统计残留目录大小…", 3, roots.Count));
@@ -295,6 +307,17 @@ public sealed class LeftoverScanner : ILeftoverScanner
                 items.Add(trail);
             }
 
+            if (options.IncludeUpdaterLeftovers)
+            {
+                foreach (var updaterItem in BuildOrphanUpdaterItems(options, IsClaimedDirectory, cancellationToken))
+                {
+                    if (seen.Add(updaterItem.DirectoryPath))
+                    {
+                        items.Add(updaterItem);
+                    }
+                }
+            }
+
             // ---------- 阶段 5：去掉"父子重复" ----------
             // 若 C:\Foo 与 C:\Foo\Bar 都被判为残留，只保留 C:\Foo：
             // 删父目录已经覆盖子目录，同时列出会让用户以为要删两次，也会重复统计体积。
@@ -302,6 +325,14 @@ public sealed class LeftoverScanner : ILeftoverScanner
 
             // ---------- 阶段 6：安全闸门 ----------
             var guarded = LeftoverSafetyGuard.Apply(deduped, _environment.SelfDirectory);
+            if (options.ClaimIndex is not null)
+            {
+                guarded = guarded
+                    .Select(i => i.BlockReason is null && options.ClaimIndex.FindRunningExecutableIn(i.DirectoryPath) is { } runningExe
+                        ? i with { BlockReason = $"该目录下有正在运行的程序（{Path.GetFileName(runningExe)}），请先关闭后再清理" }
+                        : i)
+                    .ToList();
+            }
 
             var ordered = guarded
                 .OrderByDescending(i => i.Confidence)
@@ -530,7 +561,8 @@ public sealed class LeftoverScanner : ILeftoverScanner
         IReadOnlyList<SoftwareProfile> profiles,
         HashSet<string> claims,
         LeftoverScanOptions options,
-        List<string> degraded)
+        List<string> degraded,
+        Func<string, bool>? isClaimedDirectory = null)
     {
         var result = new List<LeftoverItem>();
 
@@ -558,7 +590,7 @@ public sealed class LeftoverScanner : ILeftoverScanner
                     continue;
                 }
 
-                if (IsClaimed(directory, claims) || IsExcluded(directory, options))
+                if ((isClaimedDirectory?.Invoke(directory) ?? IsClaimed(directory, claims)) || IsExcluded(directory, options))
                 {
                     continue;
                 }
@@ -651,5 +683,78 @@ public sealed class LeftoverScanner : ILeftoverScanner
         }
 
         return $"{Math.Max(1, age.TotalMinutes):F0} 分钟";
+    }
+
+    private List<LeftoverItem> BuildOrphanUpdaterItems(
+        LeftoverScanOptions options,
+        Func<string, bool> isClaimedDirectory,
+        CancellationToken ct)
+    {
+        var result = new List<LeftoverItem>();
+        var localRoots = options.UpdaterLocalAppDataRoots
+            ?? [Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData)];
+
+        foreach (var localRoot in localRoots)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(localRoot) || !Directory.Exists(localRoot))
+            {
+                continue;
+            }
+
+            string[] dirs;
+            try { dirs = Directory.EnumerateDirectories(localRoot).ToArray(); }
+            catch { continue; }
+
+            foreach (var dir in dirs)
+            {
+                var leaf = Path.GetFileName(dir.TrimEnd(Path.DirectorySeparatorChar));
+                if (!DiskCleanup.Claims.InstalledAppClaimIndex.IsUpdaterDirectoryName(leaf))
+                {
+                    continue;
+                }
+                if (isClaimedDirectory(dir) || IsExcluded(dir, options))
+                {
+                    continue;
+                }
+                try
+                {
+                    if (new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    {
+                        continue;
+                    }
+                }
+                catch { continue; }
+
+                var stats = DiskCleanup.FileTreeOperations.MeasureEligible(dir, TimeSpan.Zero, DateTime.UtcNow, ct: ct);
+                DateTimeOffset? lastWrite = stats.LatestWriteTimeUtc == DateTime.MinValue
+                    ? null
+                    : new DateTimeOffset(stats.LatestWriteTimeUtc, TimeSpan.Zero).ToLocalTime();
+                var age = lastWrite is { } lw ? DateTimeOffset.Now - lw : TimeSpan.MaxValue;
+                var guardBlock = LeftoverSafetyGuard.Check(dir, _environment.SelfDirectory);
+                var isStale = age.TotalDays > 7;
+
+                result.Add(new LeftoverItem
+                {
+                    Id = dir.ToLowerInvariant(),
+                    DirectoryPath = dir,
+                    Kind = LeftoverKind.OrphanedUninstallerDirectory,
+                    Confidence = guardBlock is null && isStale ? LeftoverConfidence.High : LeftoverConfidence.Medium,
+                    SoftwareName = DiskCleanup.Claims.InstalledAppClaimIndex.StripUpdaterSuffix(leaf),
+                    TotalBytes = stats.TotalBytes,
+                    FileCount = stats.FileCount,
+                    LastWriteTime = lastWrite,
+                    BlockReason = guardBlock,
+                    Evidence =
+                    [
+                        $"更新包缓存目录（{leaf}）未被任何已安装软件认领（软件已卸载）",
+                        lastWrite is { } w ? $"目录内最新文件写入时间：{w:yyyy-MM-dd HH:mm}" : "目录内未统计到有效文件时间",
+                        isStale ? "超过 7 天无写入且通过安全闸门，归入卸载残留移入回收站" : "近 7 天内有文件写入，降为疑似残留不自动清理",
+                    ],
+                });
+            }
+        }
+
+        return result;
     }
 }

@@ -20,10 +20,17 @@ public enum MainTab
 {
     Startup = 0,
     Apps = 1,
-    Leftovers = 2,
+    CleanupCenter = 2,
     Integrity = 3,
     BackupHistory = 4,
     Settings = 5,
+}
+
+/// <summary>「清理中心」内嵌两个子页的下标（与内部子 TabControl 的 TabItem 顺序一致）。</summary>
+public enum CleanupSubTab
+{
+    DiskSpace = 0,
+    Leftovers = 1,
 }
 
 /// <summary>主窗口视图模型。</summary>
@@ -52,6 +59,7 @@ public sealed class MainViewModel : ObservableObject
 
     // v0.9.9：当前页签（绑定 MainTabs.SelectedIndex）与"卸载后发现残留"的待查看提示。
     private int _selectedTabIndex;
+    private int _cleanupSubTabIndex;
     private string _pendingResidueName = string.Empty;
     private int _pendingResidueCount;
     private bool _suppressTabAutoLoad;
@@ -180,6 +188,13 @@ public sealed class MainViewModel : ObservableObject
         // 软件页与残留页互不知道对方，全部经由这里中转。
         Apps.UseResidueCoordinator(new UninstallResidueCoordinator());
         Apps.ResidueFound += OnResidueFound;
+
+        DiskCleanup = new DiskCleanupViewModel();
+        Leftovers.ClaimIndexBuilder = (apps, extraClaims) =>
+            RubbishCleaner.Core.DiskCleanup.Claims.InstalledAppClaimIndex.Build(apps, extraClaims);
+
+        GoToDiskSpaceCommand = new RelayCommand(NavigateToDiskSpace);
+        GoToLeftoversCommand = new RelayCommand(NavigateToLeftovers);
     }
 
     private void DismissOnboarding()
@@ -221,8 +236,8 @@ public sealed class MainViewModel : ObservableObject
 
     /// <summary>「卸载后发现残留」提示条的主文案：带着软件名和条数，用户不用来回切页。</summary>
     public string PendingResidueText => string.IsNullOrWhiteSpace(_pendingResidueName)
-        ? "卸载后发现了残留，已送到「残留扫描」页"
-        : $"「{_pendingResidueName}」卸载后剩余 {_pendingResidueCount} 项待清理，已送到「残留扫描」页";
+        ? "卸载后发现了残留，已送到「清理中心 → 卸载残留」"
+        : $"「{_pendingResidueName}」卸载后剩余 {_pendingResidueCount} 项待清理，已送到「清理中心 → 卸载残留」";
 
     /// <summary>
     /// 当前页签（绑定 <c>MainTabs.SelectedIndex</c>）。
@@ -248,6 +263,38 @@ public sealed class MainViewModel : ObservableObject
     /// 测试可置 false 避免触碰真实注册表与磁盘。
     /// </summary>
     public bool AutoLoadOnTabActivated { get; set; } = true;
+
+    /// <summary>「清理中心」内嵌子页（0=磁盘空间，1=卸载残留），双向绑定子 TabControl。</summary>
+    public int CleanupSubTabIndex
+    {
+        get => _cleanupSubTabIndex;
+        set
+        {
+            if (SetProperty(ref _cleanupSubTabIndex, value))
+            {
+                OnTabActivated();
+            }
+        }
+    }
+
+    /// <summary>切到「清理中心 → 卸载残留」，保留残留列表、筛选与选中状态，不触发重扫。</summary>
+    public void NavigateToLeftovers()
+    {
+        CleanupSubTabIndex = (int)CleanupSubTab.Leftovers;
+        SelectedTabIndex = (int)MainTab.CleanupCenter;
+        HasPendingResidueHint = false;
+    }
+
+    /// <summary>切到「清理中心 → 磁盘空间」，首次进入且从未扫描过时触发一次懒扫描。</summary>
+    public void NavigateToDiskSpace()
+    {
+        CleanupSubTabIndex = (int)CleanupSubTab.DiskSpace;
+        SelectedTabIndex = (int)MainTab.CleanupCenter;
+    }
+
+    public ICommand GoToDiskSpaceCommand { get; }
+
+    public ICommand GoToLeftoversCommand { get; }
 
     /// <summary>跨页跳转：参数可以是 <see cref="MainTab"/>、它的下标（int）或名字（string）。</summary>
     public ICommand GoToTabCommand { get; }
@@ -283,7 +330,7 @@ public sealed class MainViewModel : ObservableObject
         _pendingResidueCount = Leftovers.TotalCount;
         OnPropertyChanged(nameof(PendingResidueText));
         HasPendingResidueHint = true;
-        Log.Info($"已把「{result.SoftwareName}」的卸载残留送到残留扫描页");
+        Log.Info($"已把「{result.SoftwareName}」的卸载残留送到清理中心的卸载残留子页");
     }
 
     // ───────── v0.9.9：跨页跳转 ─────────
@@ -291,6 +338,22 @@ public sealed class MainViewModel : ObservableObject
     /// <summary>把「跨页跳转」的参数解析为页签下标；认不出就保持不动。</summary>
     private void GoToTab(object? parameter)
     {
+        if (parameter is string rawText)
+        {
+            if (rawText.Equals("Leftovers", StringComparison.OrdinalIgnoreCase))
+            {
+                NavigateToLeftovers();
+                return;
+            }
+            if (rawText.Equals("CleanupCenter", StringComparison.OrdinalIgnoreCase)
+                || rawText.Equals("DiskSpace", StringComparison.OrdinalIgnoreCase)
+                || rawText.Equals("DiskCleanup", StringComparison.OrdinalIgnoreCase))
+            {
+                NavigateToDiskSpace();
+                return;
+            }
+        }
+
         int? target = parameter switch
         {
             MainTab tab => (int)tab,
@@ -315,13 +378,23 @@ public sealed class MainViewModel : ObservableObject
             return;
         }
 
+        if (SelectedTabIndex == (int)MainTab.CleanupCenter)
+        {
+            if (CleanupSubTabIndex == (int)CleanupSubTab.Leftovers)
+            {
+                HasPendingResidueHint = false;
+            }
+            else if (CleanupSubTabIndex == (int)CleanupSubTab.DiskSpace
+                     && AutoLoadOnTabActivated
+                     && !DiskCleanup.HasScanned
+                     && !DiskCleanup.IsBusy)
+            {
+                _ = DiskCleanup.ScanAsync();
+            }
+        }
+
         switch ((MainTab)SelectedTabIndex)
         {
-            case MainTab.Leftovers:
-                // 用户已经看到残留扫描页了，提示条就该消失。
-                HasPendingResidueHint = false;
-                break;
-
             case MainTab.Apps when AutoLoadOnTabActivated && !Apps.HasLoaded:
                 // 第一次切到「已安装软件」自动读一次列表——从前必须手动点「刷新列表」才知道要点。
                 if (Apps.RefreshCommand.CanExecute(null))
@@ -345,8 +418,7 @@ public sealed class MainViewModel : ObservableObject
 
     private void ShowPendingResidue()
     {
-        SelectedTabIndex = (int)MainTab.Leftovers;
-        HasPendingResidueHint = false;
+        NavigateToLeftovers();
     }
 
     private void OpenInstalledApp(object? parameter)
@@ -417,8 +489,8 @@ public sealed class MainViewModel : ObservableObject
         }
 
         Leftovers.FilterText = item.DisplayName;
-        SelectedTabIndex = (int)MainTab.Leftovers;
-        StatusText = $"已切到「残留扫描」页并按「{item.DisplayName}」筛选；如还没扫描，点左侧「扫描残留」。";
+        NavigateToLeftovers();
+        StatusText = $"已切到「清理中心 → 卸载残留」并按「{item.DisplayName}」筛选；如还没扫描，点左侧「扫描残留」。";
     }
 
     /// <summary>软件管理页的视图模型（v0.2）。</summary>
@@ -435,6 +507,9 @@ public sealed class MainViewModel : ObservableObject
     /// 这样两个页签看到的是<b>同一份事实</b>，不会出现"软件页说还装着、残留页说已被卸载"的自相矛盾。
     /// </summary>
     public LeftoversViewModel Leftovers { get; }
+
+    /// <summary>「清理中心 → 磁盘空间」子页视图模型（分组勾选、分账确认与执行）。</summary>
+    public DiskCleanupViewModel DiskCleanup { get; }
 
     /// <summary>
     /// 系统一致性报告页的视图模型（v0.5）。
@@ -1177,7 +1252,7 @@ public sealed class MainViewModel : ObservableObject
             StatusText = discovery.Reason ?? "未找到可用的卸载程序";
             NotifyHandler("无法卸载",
                 $"「{item.DisplayName}」：{StatusText}\n\n"
-                + "可以改用「残留扫描」页清理，或手动删除安装目录。");
+                + "可以改用「清理中心 → 卸载残留」页清理，或手动删除安装目录。");
             return;
         }
 
@@ -1241,7 +1316,7 @@ public sealed class MainViewModel : ObservableObject
                 report.AppendLine("处理中的问题：" + string.Join("；", preparation.Issues));
             }
         }
-        report.Append("卸载后如有残留，可到「残留扫描」页清理。");
+        report.Append("卸载后如有残留，可到「清理中心 → 卸载残留」页清理。");
 
         var summary = report.ToString();
         NotifyHandler(outcome.Completed ? "卸载程序已结束" : "卸载未完成", summary);

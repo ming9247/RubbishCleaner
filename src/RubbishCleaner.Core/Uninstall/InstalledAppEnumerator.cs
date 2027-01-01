@@ -1,6 +1,8 @@
 using Microsoft.Win32;
 using RubbishCleaner.Core.Models;
 
+using RubbishCleaner.Core.Leftover;
+
 namespace RubbishCleaner.Core.Uninstall;
 
 /// <summary>软件列表枚举结果。</summary>
@@ -153,6 +155,13 @@ public sealed class InstalledAppEnumerator
             var location = RegistryTextSanitizer.Clean(sub.GetValue("InstallLocation") as string);
             Add(location);
 
+            var iconRaw = sub.GetValue("DisplayIcon") as string;
+            var iconExe = PathClaimGuard.ExtractExecutableFromDisplayIcon(iconRaw);
+            if (!string.IsNullOrWhiteSpace(iconExe) && Path.IsPathRooted(iconExe))
+            {
+                Add(Path.GetDirectoryName(iconExe));
+            }
+
             var command = RegistryTextSanitizer.Clean(sub.GetValue("UninstallString") as string);
             var exe = RegistryTextSanitizer.TryExtractExecutable(command);
             if (!string.IsNullOrWhiteSpace(exe) && Path.IsPathRooted(exe))
@@ -248,6 +257,7 @@ public sealed class InstalledAppEnumerator
             DisplayVersion = RegistryTextSanitizer.Clean(versionRaw),
             Publisher = RegistryTextSanitizer.Clean(publisherRaw),
             InstallLocation = RegistryTextSanitizer.Clean(locationRaw),
+            DisplayIcon = RegistryTextSanitizer.Clean(sub.GetValue("DisplayIcon") as string),
             RegistryPath = $@"{HiveName(hive)}\{UninstallPath}\{subKeyName}",
             Scope = scope,
             Is32Bit = is32Bit,

@@ -16,8 +16,18 @@ namespace RubbishCleaner.Core.BackupHistory;
 /// </summary>
 
 /// <summary>一条备份历史条目（由备份目录里的 .reg 文件解析而来）。</summary>
+public enum BackupHistoryKind
+{
+    RegistryOrphan = 0,
+    ScheduledTaskState = 1,
+}
+
 public sealed record BackupHistoryEntry
 {
+    public BackupHistoryKind Kind { get; init; } = BackupHistoryKind.RegistryOrphan;
+
+    /// <summary>计划任务类型时对应备份 JSON 里的 XML 路径（其余为空）。</summary>
+    public string? CompanionXmlPath { get; init; }
     /// <summary>备份文件完整路径。</summary>
     public required string FilePath { get; init; }
 

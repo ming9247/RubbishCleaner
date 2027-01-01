@@ -1,0 +1,411 @@
+<UserControl x:Class="RubbishCleaner.App.Views.LeftoversView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <UserControl.Resources>
+    <Style x:Key="LeftoverAllFilterButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Leftovers.ShowOnlyCleanable}" Value="False">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="LeftoverCleanableFilterButton" TargetType="Button" BasedOn="{StaticResource SidebarButton}">
+      <Style.Triggers>
+        <DataTrigger Binding="{Binding Leftovers.ShowOnlyCleanable}" Value="True">
+          <Setter Property="Background" Value="#EEF2FF" />
+          <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+          <Setter Property="Foreground" Value="#1D4ED8" />
+          <Setter Property="FontWeight" Value="SemiBold" />
+        </DataTrigger>
+      </Style.Triggers>
+    </Style>
+  </UserControl.Resources>
+
+        <Grid Margin="16">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="230" />
+            <ColumnDefinition Width="12" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+
+          <!-- 左侧：操作与说明 -->
+          <Border Grid.Column="0" Style="{StaticResource Card}" VerticalAlignment="Top">
+            <StackPanel>
+              <Button Content="扫描卸载残留" Style="{StaticResource PrimaryButton}"
+                      HorizontalContentAlignment="Center" Margin="0,0,0,8"
+                      Command="{Binding Leftovers.ScanCommand}"
+                      ToolTip="查找已卸载软件留下的目录（只读，不会改动任何文件）" />
+
+              <Button HorizontalContentAlignment="Center" Margin="0,0,0,6"
+                      Style="{StaticResource DangerButton}"
+                      Command="{Binding Leftovers.CleanCommand}"
+                      ToolTip="只把目录移入回收站，随时可以还原；绝不永久删除">
+                <Button.Content>
+                  <Binding Path="Leftovers.CleanButtonText" />
+                </Button.Content>
+              </Button>
+
+              <Separator Margin="0,6,0,12" />
+
+              <!-- v0.4：注册表孤儿条目（与文件残留分开，判据完全不同） -->
+              <TextBlock Text="注册表" FontWeight="SemiBold" Margin="0,0,0,6" />
+              <Button Content="扫描注册表残留" HorizontalContentAlignment="Center"
+                      Margin="0,0,0,6"
+                      Command="{Binding Leftovers.ScanRegistryCommand}"
+                      ToolTip="查找「应用和功能」里点卸载会报错的孤儿条目（只读）" />
+
+              <Button HorizontalContentAlignment="Center" Margin="0,0,0,6"
+                      Style="{StaticResource DangerButton}"
+                      Command="{Binding Leftovers.CleanRegistryCommand}"
+                      ToolTip="删除前自动导出 .reg 备份，双击即可还原">
+                <Button.Content>
+                  <Binding Path="Leftovers.RegistryButtonText" />
+                </Button.Content>
+              </Button>
+
+              <TextBlock Margin="0,4,0,0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
+                         TextWrapping="Wrap"
+                         Text="仅清理 Windows Installer 已确认不存在的条目；有 .reg 备份可还原。" />
+
+              <Separator Margin="0,6,0,12" />
+
+              <TextBlock Text="筛选" FontWeight="SemiBold" Margin="0,0,0,8" />
+              <Button Content="全部残留" Style="{StaticResource LeftoverAllFilterButton}" Command="{Binding Leftovers.ShowAllCommand}" />
+              <Button Content="只看可清理" Style="{StaticResource LeftoverCleanableFilterButton}" Command="{Binding Leftovers.ShowCleanableCommand}"
+                      ToolTip="排除被安全闸门拦下的项（例如位于系统保护路径）" />
+
+              <TextBox Margin="0,4,0,0" Padding="6,5" VerticalContentAlignment="Center"
+                       Text="{Binding Leftovers.FilterText, UpdateSourceTrigger=PropertyChanged}"
+                       ToolTip="按路径或软件名筛选" />
+              <Button Content="清空筛选" Style="{StaticResource LinkButton}" HorizontalAlignment="Left"
+                      Margin="0,4,0,0" Command="{Binding Leftovers.ClearFilterCommand}"
+                      ToolTip="清空关键词、恢复显示全部残留" />
+
+              <Separator Margin="0,12" />
+
+              <TextBlock Text="统计" FontWeight="SemiBold" Margin="0,0,0,6" />
+              <TextBlock Text="{Binding Leftovers.SummaryText}" Style="{StaticResource SecondaryText}" TextWrapping="Wrap" />
+              <TextBlock Text="{Binding Leftovers.IndexText, StringFormat=索引：{0}}"
+                         Style="{StaticResource SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,0" />
+
+              <Border Background="#FFF8E1" BorderBrush="#F0D48A" BorderThickness="1" CornerRadius="4"
+                      Padding="8" Margin="0,8,0,0"
+                      Visibility="{Binding Leftovers.HasDegraded, Converter={StaticResource BoolToVisibility}}">
+                <StackPanel>
+                  <TextBlock Text="{Binding Leftovers.DegradedText}" TextWrapping="Wrap" FontSize="11" Foreground="#92400E" />
+                  <!-- v0.9.9：降级文案里叫用户去「已安装软件」页刷新 → 给一个真能点的入口 -->
+                  <Button Content="去「已安装软件」页刷新 →" Style="{StaticResource LinkButton}"
+                          Margin="0,4,0,0" HorizontalAlignment="Left"
+                          Command="{Binding GoToTabCommand}" CommandParameter="Apps"
+                          ToolTip="切到「已安装软件」页；刷新后再回来重新扫描" />
+                </StackPanel>
+              </Border>
+
+              <TextBlock Margin="0,10,0,0" FontSize="11" Foreground="{StaticResource TextSecondaryBrush}"
+                         TextWrapping="Wrap"
+                         Text="判定依据：目录里还留着卸载程序（unins000.exe / uninst.exe 等），或已被失效的启动项指向，且没有任何已安装软件认领它。" />
+            </StackPanel>
+          </Border>
+
+          <!-- 右侧：残留列表 -->
+          <Border Grid.Column="2" Style="{StaticResource Card}" Padding="0">
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" MinHeight="110" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+
+              <Border Grid.Row="0" Background="#FAFBFC" BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="0,0,0,1" Padding="10,6" CornerRadius="8,8,0,0">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="82" />
+                    <ColumnDefinition Width="*" MinWidth="200" />
+                    <ColumnDefinition Width="110" />
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="90" />
+                    <ColumnDefinition Width="90" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="置信度" Style="{StaticResource SecondaryText}" />
+                  <TextBlock Grid.Column="1" Text="残留目录" Style="{StaticResource SecondaryText}" />
+                  <TextBlock Grid.Column="2" Text="类型" Style="{StaticResource SecondaryText}" />
+                  <TextBlock Grid.Column="3" Text="大小" Style="{StaticResource SecondaryText}" />
+                  <TextBlock Grid.Column="4" Text="文件数" Style="{StaticResource SecondaryText}" />
+                  <TextBlock Grid.Column="5" Text="最后修改" Style="{StaticResource SecondaryText}" />
+                </Grid>
+              </Border>
+
+              <Grid Grid.Row="1">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*" />
+                  <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+              <ListBox Grid.Row="0" ItemsSource="{Binding Leftovers.FilteredItems}"
+                       SelectedItem="{Binding Leftovers.Selected, Mode=TwoWay}"
+                       BorderThickness="0" Background="Transparent"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       VirtualizingPanel.IsVirtualizing="True"
+                       VirtualizingPanel.VirtualizationMode="Recycling">
+                <ListBox.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{StaticResource BorderBrush}" BorderThickness="0,0,0,1" Padding="10,7">
+                      <StackPanel>
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="82" />
+                            <ColumnDefinition Width="*" MinWidth="200" />
+                            <ColumnDefinition Width="110" />
+                            <ColumnDefinition Width="90" />
+                            <ColumnDefinition Width="90" />
+                            <ColumnDefinition Width="90" />
+                          </Grid.ColumnDefinitions>
+
+                          <!-- 置信度色块：确信=红（该清理），较可能=黄，仅提示=灰 -->
+                          <Border Grid.Column="0" VerticalAlignment="Center">
+                            <Border.Style>
+                              <Style TargetType="Border" BasedOn="{StaticResource RiskPill}">
+                                <Setter Property="Background" Value="#9CA3AF" />
+                                <Style.Triggers>
+                                  <DataTrigger Binding="{Binding Item.Confidence}" Value="High">
+                                    <Setter Property="Background" Value="#D13A3A" />
+                                  </DataTrigger>
+                                  <DataTrigger Binding="{Binding Item.Confidence}" Value="Medium">
+                                    <Setter Property="Background" Value="#D89B00" />
+                                  </DataTrigger>
+                                </Style.Triggers>
+                              </Style>
+                            </Border.Style>
+                            <TextBlock Text="{Binding ConfidenceText}" Foreground="White" FontSize="11" FontWeight="SemiBold" />
+                          </Border>
+
+                          <StackPanel Grid.Column="1" Margin="6,0,8,0">
+                            <StackPanel Orientation="Horizontal">
+                              <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                              <Border Background="#FEE2E2" CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
+                                      Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVisibility}}"
+                                      ToolTip="{Binding BlockReason}">
+                                <TextBlock Text="不可自动清理" FontSize="10" Foreground="#991B1B" />
+                              </Border>
+                            </StackPanel>
+                            <TextBlock Text="{Binding DirectoryPath}" Style="{StaticResource SecondaryText}"
+                                       TextTrimming="CharacterEllipsis" ToolTip="{Binding DirectoryPath}" />
+                          </StackPanel>
+
+                          <TextBlock Grid.Column="2" Text="{Binding KindText}" VerticalAlignment="Center"
+                                     TextTrimming="CharacterEllipsis" Style="{StaticResource SecondaryText}" />
+                          <TextBlock Grid.Column="3" Text="{Binding SizeText}" VerticalAlignment="Center" FontWeight="SemiBold" />
+                          <TextBlock Grid.Column="4" Text="{Binding FileCountText}" VerticalAlignment="Center"
+                                     Style="{StaticResource SecondaryText}" />
+                          <TextBlock Grid.Column="5" Text="{Binding LastWriteText}" VerticalAlignment="Center"
+                                     Style="{StaticResource SecondaryText}" />
+                        </Grid>
+
+                        <!-- 判定依据：让用户能自己复核"凭什么说它是残留" -->
+                        <ItemsControl ItemsSource="{Binding Evidence}" Margin="88,4,0,0">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <!-- 用 Run 拼前缀而不是 StringFormat：StringFormat 里的 {0}
+                                   会被 XAML 解析器当成标记扩展，报"找不到 Extension 程序集"（实测踩过） -->
+                              <TextBlock FontSize="11"
+                                         Foreground="{StaticResource TextSecondaryBrush}"
+                                         TextWrapping="Wrap">
+                                <Run Text="· " /><Run Text="{Binding Mode=OneWay}" />
+                              </TextBlock>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+
+              </Grid>
+
+              <!--
+                v0.4：注册表残留区块。
+
+                刻意做成独立的一段（自己的 Grid.Row + 自己的滚动条），而不是塞进文件残留那个 ListBox 里：
+                两者是两类不同的东西（磁盘目录 vs「应用和功能」条目），处置方式也不同（移入回收站 vs 删键+备份），
+                混在一个滚动区里用户会以为它们是一回事（v0.4.0 就是这样，收口时改掉）。
+                三种空态各有各的话：没扫过 / 扫过且干净 / 筛掉了，不能共用一句"没有数据"。
+              -->
+              <Border Grid.Row="2" Background="#FFF8F8" BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="0,1,0,0">
+                <Grid>
+                  <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" MinHeight="72" />
+                    <RowDefinition Height="Auto" />
+                  </Grid.RowDefinitions>
+
+                  <!-- 区块标题：语义化文案「注册表残留 N 条、可清理 M 条」由 VM 拼好，
+                       避免在视图里拼中文量词（改文案时要动 XAML，容易两边不同步） -->
+                  <!-- 这里只放标题与语义文案，不再复刻一个"扫描注册表残留"按钮：
+                       同一个页面上两个同名按钮会让人犹豫该点哪个，入口统一留在左侧操作栏。 -->
+                  <StackPanel Grid.Row="0" Margin="10,8,10,4">
+                    <TextBlock Text="注册表残留（「应用和功能」里的孤儿条目）" FontWeight="SemiBold"
+                               Foreground="#991B1B" />
+                    <TextBlock Text="{Binding Leftovers.RegistrySummaryText}" Style="{StaticResource SecondaryText}"
+                               TextWrapping="Wrap" Margin="0,2,0,0" />
+                    <!-- v0.9.9：注册表清理的备份就在「备份历史」页可回滚——把两页连起来 -->
+                    <WrapPanel Margin="0,3,0,0">
+                      <TextBlock Text="删除前自动导出 .reg 备份，可一键回滚：" Style="{StaticResource SecondaryText}" />
+                      <Button Content="去「备份历史」页查看 →" Style="{StaticResource LinkButton}"
+                              Command="{Binding GoToTabCommand}" CommandParameter="BackupHistory"
+                              ToolTip="查看注册表备份，并可把已删除的键原样写回" />
+                    </WrapPanel>
+                  </StackPanel>
+
+                  <!-- 表头：名称 / 版本 / 发行商 / 状态（状态是 MSI 的中文说明，用户复核的关键） -->
+                  <Border Grid.Row="1" Background="#FDF1F1" BorderBrush="{StaticResource BorderBrush}"
+                          BorderThickness="0,1,0,1" Padding="10,5"
+                          Visibility="{Binding Leftovers.ShowRegistryList, Converter={StaticResource BoolToVisibility}}">
+                    <Grid>
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="150" />
+                        <ColumnDefinition Width="90" />
+                        <ColumnDefinition Width="130" />
+                        <ColumnDefinition Width="210" />
+                      </Grid.ColumnDefinitions>
+                      <TextBlock Grid.Column="0" Text="名称" Style="{StaticResource SecondaryText}" />
+                      <TextBlock Grid.Column="1" Text="版本" Style="{StaticResource SecondaryText}" />
+                      <TextBlock Grid.Column="2" Text="发行商" Style="{StaticResource SecondaryText}" />
+                      <TextBlock Grid.Column="3" Text="状态" Style="{StaticResource SecondaryText}" />
+                    </Grid>
+                  </Border>
+
+                  <!-- 条目列表：绑 FilteredRegistryItems，与文件残留共用同一套筛选条件 -->
+                  <ListBox Grid.Row="2" ItemsSource="{Binding Leftovers.FilteredRegistryItems}"
+                           SelectedItem="{Binding Leftovers.SelectedRegistry, Mode=TwoWay}"
+                           BorderThickness="0" Background="Transparent" MaxHeight="150"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           Visibility="{Binding Leftovers.ShowRegistryList, Converter={StaticResource BoolToVisibility}}">
+                    <ListBox.ItemTemplate>
+                      <DataTemplate>
+                        <Border BorderBrush="#F0D0D0" BorderThickness="0,0,0,1" Padding="10,5">
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*" MinWidth="150" />
+                              <ColumnDefinition Width="90" />
+                              <ColumnDefinition Width="130" />
+                              <ColumnDefinition Width="210" />
+                            </Grid.ColumnDefinitions>
+
+                            <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                              <StackPanel Orientation="Horizontal">
+                                <TextBlock Text="{Binding DisplayName}" FontWeight="SemiBold"
+                                           TextTrimming="CharacterEllipsis" MaxWidth="260" />
+                                <Border Background="#FEE2E2" CornerRadius="3" Padding="4,0" Margin="6,0,0,0"
+                                        Visibility="{Binding IsBlocked, Converter={StaticResource BoolToVisibility}}"
+                                        ToolTip="{Binding BlockReason}">
+                                  <TextBlock Text="不可自动清理" FontSize="10" Foreground="#991B1B" />
+                                </Border>
+                              </StackPanel>
+                              <TextBlock Text="{Binding ProductCode}" FontSize="11" Style="{StaticResource SecondaryText}"
+                                         TextTrimming="CharacterEllipsis" ToolTip="{Binding FullPath}" />
+                            </StackPanel>
+
+                            <TextBlock Grid.Column="1" Text="{Binding VersionText}" VerticalAlignment="Center"
+                                       Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="2" Text="{Binding Publisher}" VerticalAlignment="Center"
+                                       Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="3" Text="{Binding StateText}" VerticalAlignment="Center"
+                                       Style="{StaticResource SecondaryText}" TextTrimming="CharacterEllipsis"
+                                       ToolTip="{Binding StateText}" />
+                          </Grid>
+                        </Border>
+                      </DataTemplate>
+                    </ListBox.ItemTemplate>
+                  </ListBox>
+
+                  <!-- 三种空态各说各的话 -->
+                  <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10,6"
+                              Visibility="{Binding Leftovers.ShowRegistryEmptyState, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="还没有检查注册表" HorizontalAlignment="Center"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                    <TextBlock Text="点击「扫描注册表残留」：只读检查，不会改动注册表"
+                               Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10,6"
+                              Visibility="{Binding Leftovers.ShowRegistryCleanState, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="注册表干净，没有孤儿条目" HorizontalAlignment="Center"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                    <TextBlock Text="Windows Installer 认识「应用和功能」里的每一个条目"
+                               Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                  </StackPanel>
+
+                  <StackPanel Grid.Row="2" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="10,6"
+                              Visibility="{Binding Leftovers.ShowRegistryFilterEmpty, Converter={StaticResource BoolToVisibility}}">
+                    <TextBlock Text="当前筛选条件下没有注册表条目" HorizontalAlignment="Center"
+                               Foreground="{StaticResource TextSecondaryBrush}" />
+                    <TextBlock Text="清空筛选关键词，或点「全部残留」看全部条目"
+                               Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                  </StackPanel>
+
+                  <!-- 选中行详情：完整键路径 + 被拦下的原因（注册表没有"打开所在文件夹"，用户只能靠这段文字复核） -->
+                  <Border Grid.Row="3" Background="#FFFFFF" BorderBrush="{StaticResource BorderBrush}"
+                          BorderThickness="0,1,0,0" Padding="10,6"
+                          Visibility="{Binding Leftovers.HasSelectedRegistry, Converter={StaticResource BoolToVisibility}}">
+                    <StackPanel>
+                      <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap">
+                        <Run Text="键路径：" /><Run Text="{Binding Leftovers.SelectedRegistry.FullPath, Mode=OneWay}" />
+                      </TextBlock>
+                      <TextBlock FontSize="11" Foreground="#991B1B" TextWrapping="Wrap" Margin="0,3,0,0"
+                                 Visibility="{Binding Leftovers.SelectedRegistry.IsBlocked, Converter={StaticResource BoolToVisibility}}">
+                        <Run Text="不可自动清理的原因：" /><Run Text="{Binding Leftovers.SelectedRegistry.BlockReason, Mode=OneWay}" />
+                      </TextBlock>
+                      <TextBlock FontSize="11" Foreground="{StaticResource TextSecondaryBrush}" TextWrapping="Wrap" Margin="0,3,0,0">
+                        <Run Text="所在分支：" /><Run Text="{Binding Leftovers.SelectedRegistry.HiveText, Mode=OneWay}" />
+                      </TextBlock>
+                    </StackPanel>
+                  </Border>
+                </Grid>
+              </Border>
+
+              <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
+                          Visibility="{Binding Leftovers.ShowEmptyState, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="还没有扫描卸载残留" FontSize="15" HorizontalAlignment="Center"
+                           Foreground="{StaticResource TextSecondaryBrush}" />
+                <TextBlock Text="点击左上角「扫描残留」，查找已卸载软件留下的目录" Margin="0,6,0,0"
+                           Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" />
+              </StackPanel>
+
+              <!-- v0.9.9：扫到了结果、但被筛选筛空时给一句明白话（从前是一片白板） -->
+              <StackPanel Grid.Row="1" VerticalAlignment="Center" HorizontalAlignment="Center"
+                          Visibility="{Binding Leftovers.ShowFilterEmpty, Converter={StaticResource BoolToVisibility}}">
+                <TextBlock Text="当前筛选条件下没有文件残留" FontSize="15" HorizontalAlignment="Center"
+                           Foreground="{StaticResource TextSecondaryBrush}" />
+                <TextBlock Text="清空筛选关键词，或点「全部残留」看全部条目" Margin="0,6,0,0"
+                           Style="{StaticResource SecondaryText}" HorizontalAlignment="Center" />
+                <Button Content="清空筛选" Style="{StaticResource LinkButton}" Margin="0,8,0,0"
+                        HorizontalAlignment="Center" Command="{Binding Leftovers.ClearFilterCommand}" />
+              </StackPanel>
+
+              <!-- 底部状态条占最后一行：注册表区块插到了它上面，行号要跟着下移 -->
+              <Border Grid.Row="3" Background="#FAFBFC" BorderBrush="{StaticResource BorderBrush}"
+                      BorderThickness="0,1,0,0" Padding="10,8" CornerRadius="0,0,8,8">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Grid.Column="0" Text="{Binding Leftovers.StatusText}" TextWrapping="Wrap" />
+                  <Button Grid.Column="1" Content="打开所在文件夹" Padding="10,3" Margin="8,0,0,0"
+                          Command="{Binding Leftovers.OpenFolderCommand}"
+                          CommandParameter="{Binding Leftovers.Selected}"
+                          ToolTip="打开选中文件残留目录（注册表条目没有对应目录）" />
+                </Grid>
+              </Border>
+            </Grid>
+          </Border>
+        </Grid>
+</UserControl>

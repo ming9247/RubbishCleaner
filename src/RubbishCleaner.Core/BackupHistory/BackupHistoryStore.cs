@@ -60,7 +60,12 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
     private readonly Func<string, RegistryView, string, bool> _postImportKeyExists;
 
     /// <summary>生产构造：真实目录、真实 reg.exe、真实注册表。</summary>
-    public BackupHistoryStore(string? directory = null)
+    public BackupHistoryStore()
+        : this(null, null, null)
+    {
+    }
+
+    public BackupHistoryStore(string? directory, string? taskBackupDirectory = null, DiskCleanup.Tasks.UpdaterTaskManager? taskManager = null)
         : this(
             directory ?? OrphanDefaultBackupDirectory(),
             fileExists: null,
@@ -69,7 +74,14 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
             preRollbackKeyExists: null,
             postImportKeyExists: null)
     {
+        _taskBackupDirectory = taskBackupDirectory ?? (directory is null ? DiskCleanup.Backup.TaskStateBackupStore.DefaultDirectory() : null);
+        _taskManager = taskManager;
     }
+
+    private readonly string? _taskBackupDirectory;
+    private DiskCleanup.Tasks.UpdaterTaskManager? _taskManager;
+
+    private DiskCleanup.Tasks.UpdaterTaskManager TaskManager => _taskManager ??= new DiskCleanup.Tasks.UpdaterTaskManager();
 
     /// <summary>测试构造：全部依赖可注入，绝不真 import。
     /// 「回滚前检查」与「回滚后复核」是两个独立依赖（语义见字段注释）；
@@ -169,7 +181,9 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
         var watch = System.Diagnostics.Stopwatch.StartNew();
         progress?.Report("正在读取备份目录…");
 
-        if (!Directory.Exists(_directory))
+        bool hasRegDir = Directory.Exists(_directory);
+        bool hasTaskDir = _taskBackupDirectory is not null && Directory.Exists(_taskBackupDirectory);
+        if (!hasRegDir && !hasTaskDir)
         {
             return new BackupHistoryResult
             {
@@ -183,7 +197,7 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
         var entries = new List<BackupHistoryEntry>();
         var unreadable = 0;
 
-        foreach (var file in Directory.EnumerateFiles(_directory, "*" + ".reg"))
+        foreach (var file in hasRegDir ? Directory.EnumerateFiles(_directory, "*" + ".reg") : [])
         {
             ct.ThrowIfCancellationRequested();
 
@@ -198,13 +212,44 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
             entries.Add(entry);
         }
 
+        if (_taskBackupDirectory is not null && Directory.Exists(_taskBackupDirectory))
+        {
+            var store = new DiskCleanup.Backup.TaskStateBackupStore();
+            foreach (var jsonFile in store.EnumerateBackupJsonFiles(_taskBackupDirectory))
+            {
+                ct.ThrowIfCancellationRequested();
+                var backup = store.Load(jsonFile);
+                if (backup is null)
+                {
+                    unreadable++;
+                    continue;
+                }
+                entries.Add(new BackupHistoryEntry
+                {
+                    Kind = BackupHistoryKind.ScheduledTaskState,
+                    FilePath = jsonFile,
+                    FileName = Path.GetFileName(jsonFile),
+                    KeyPath = backup.TaskPathName,
+                    DisplayName = $"[计划任务] {backup.FriendlyName}",
+                    BackedUpAt = backup.DisabledAtUtc.ToLocalTime(),
+                    FileSizeBytes = new FileInfo(jsonFile).Length,
+                    CompanionXmlPath = backup.XmlFilePath(jsonFile),
+                    RollbackBlockReason = store.IsBackupFileValid(jsonFile) ? null : "备份 JSON 或配套 XML 不完整",
+                });
+            }
+        }
+
         progress?.Report($"读取到 {entries.Count} 个备份");
+
+        var degradedParts = new List<string>();
+        if (unreadable > 0) degradedParts.Add($"{unreadable} 个文件无法识别（已跳过）");
+        if (!hasRegDir) degradedParts.Add($"注册表备份目录不存在：{_directory}");
 
         return new BackupHistoryResult
         {
             Entries = entries.OrderByDescending(e => e.BackedUpAt).ToList(),
             Directory = _directory,
-            DegradedReason = unreadable > 0 ? $"{unreadable} 个文件无法识别（已跳过）" : null,
+            DegradedReason = degradedParts.Count > 0 ? string.Join("；", degradedParts) : null,
             Duration = watch.Elapsed,
         };
     }
@@ -314,6 +359,20 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
 
     private BackupRollbackResult Rollback(BackupHistoryEntry entry, IProgress<string>? progress, CancellationToken ct)
     {
+        if (entry.Kind == BackupHistoryKind.ScheduledTaskState)
+        {
+            progress?.Report($"正在恢复计划任务 {entry.KeyPath}…");
+            var res = TaskManager.RestoreTask(entry.FilePath, allowRecreate: false, ct);
+            Common.Logging.Log.Info($"计划任务恢复备份 {entry.FileName}：{(res.Success ? "成功" : "失败")} - {res.Message}");
+            return new BackupRollbackResult
+            {
+                Entry = entry,
+                Success = res.Success,
+                Message = res.Message,
+                LogHint = entry.FileName,
+            };
+        }
+
         progress?.Report($"正在回滚 {entry.FileName}…");
 
         // 防线 1：回滚前的状态必须重新检查——List 到 Rollback 之间状态可能变化
@@ -568,7 +627,67 @@ public sealed class BackupHistoryStore : IBackupHistoryStore
         int keepCount = 30,
         IProgress<string>? progress = null,
         CancellationToken cancellationToken = default)
-        => Task.Run(() => CleanOldBackups(keepCount, progress, cancellationToken), cancellationToken);
+        => Task.Run(() => CleanAllOldBackups(keepCount, progress, cancellationToken), cancellationToken);
+
+    private BackupCleanupResult CleanAllOldBackups(int keepCount, IProgress<string>? progress, CancellationToken ct)
+    {
+        var regResult = CleanOldBackups(keepCount, progress, ct);
+        if (keepCount < 1 || _taskBackupDirectory is null || !Directory.Exists(_taskBackupDirectory))
+        {
+            return regResult;
+        }
+
+        var store = new DiskCleanup.Backup.TaskStateBackupStore();
+        var files = store.EnumerateBackupJsonFiles(_taskBackupDirectory);
+        if (files.Count <= keepCount)
+        {
+            return new BackupCleanupResult
+            {
+                Success = regResult.Success,
+                Message = regResult.Message + $"；任务状态备份 {files.Count} 个，未超过保留数量 {keepCount}",
+                TotalBackups = regResult.TotalBackups + files.Count,
+                KeptBackups = regResult.KeptBackups + files.Count,
+                RemovedBackups = regResult.RemovedBackups,
+                FailedFiles = regResult.FailedFiles,
+                Duration = regResult.Duration,
+            };
+        }
+
+        var failed = new List<string>(regResult.FailedFiles ?? []);
+        var removed = 0;
+        foreach (var json in files.Skip(keepCount))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                var backup = store.Load(json);
+                var xml = backup?.XmlFilePath(json);
+                var m1 = Common.Win32.RecycleBin.MoveToRecycleBin(json);
+                if (m1.Success) removed++;
+                else failed.Add($"{Path.GetFileName(json)}: {m1.Message}");
+                if (xml is not null && File.Exists(xml))
+                {
+                    var m2 = Common.Win32.RecycleBin.MoveToRecycleBin(xml);
+                    if (!m2.Success) failed.Add($"{Path.GetFileName(xml)}: {m2.Message}");
+                }
+            }
+            catch (Exception ex)
+            {
+                failed.Add($"{Path.GetFileName(json)}: {ex.Message}");
+            }
+        }
+
+        return new BackupCleanupResult
+        {
+            Success = regResult.Success && failed.Count == 0,
+            Message = $"已清理旧备份：注册表备份清理结果「{regResult.Message}」；另保留最近 {keepCount} 个计划任务备份，移除 {removed} 个旧任务备份",
+            TotalBackups = regResult.TotalBackups + files.Count,
+            KeptBackups = regResult.KeptBackups + Math.Min(files.Count, keepCount),
+            RemovedBackups = regResult.RemovedBackups + removed,
+            FailedFiles = failed.Count > 0 ? failed : null,
+            Duration = regResult.Duration,
+        };
+    }
 
     private BackupCleanupResult CleanOldBackups(int keepCount, IProgress<string>? progress, CancellationToken ct)
     {

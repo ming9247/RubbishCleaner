@@ -17,6 +17,9 @@ public sealed class InstalledApp
 
     public string? InstallLocation { get; init; }
 
+    /// <summary>DisplayIcon 原始值（可能为 "exe路径,0"），用于跨盘归属声明。</summary>
+    public string? DisplayIcon { get; init; }
+
     /// <summary>注册表位置，用于"在注册表中定位"。</summary>
     public required string RegistryPath { get; init; }
 

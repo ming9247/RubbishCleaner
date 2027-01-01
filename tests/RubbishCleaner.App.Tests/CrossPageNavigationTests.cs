@@ -33,7 +33,12 @@ public class CrossPageNavigationTests
         var vm = new MainViewModel { AutoLoadOnTabActivated = false };
 
         vm.GoToTabCommand.Execute("Leftovers");
-        Assert.Equal((int)MainTab.Leftovers, vm.SelectedTabIndex);
+        Assert.Equal((int)MainTab.CleanupCenter, vm.SelectedTabIndex);
+        Assert.Equal((int)CleanupSubTab.Leftovers, vm.CleanupSubTabIndex);
+
+        vm.GoToTabCommand.Execute("CleanupCenter");
+        Assert.Equal((int)MainTab.CleanupCenter, vm.SelectedTabIndex);
+        Assert.Equal((int)CleanupSubTab.DiskSpace, vm.CleanupSubTabIndex);
 
         vm.GoToTabCommand.Execute(MainTab.BackupHistory);
         Assert.Equal((int)MainTab.BackupHistory, vm.SelectedTabIndex);
@@ -86,7 +91,8 @@ public class CrossPageNavigationTests
 
         vm.OpenLeftoverFromStartupCommand.Execute(StartupItem("旧软件"));
 
-        Assert.Equal((int)MainTab.Leftovers, vm.SelectedTabIndex);
+        Assert.Equal((int)MainTab.CleanupCenter, vm.SelectedTabIndex);
+        Assert.Equal((int)CleanupSubTab.Leftovers, vm.CleanupSubTabIndex);
         Assert.Equal("旧软件", vm.Leftovers.FilterText);
     }
 
@@ -110,7 +116,8 @@ public class CrossPageNavigationTests
 
         vm.ShowPendingResidueCommand.Execute(null);
 
-        Assert.Equal((int)MainTab.Leftovers, vm.SelectedTabIndex);
+        Assert.Equal((int)MainTab.CleanupCenter, vm.SelectedTabIndex);
+        Assert.Equal((int)CleanupSubTab.Leftovers, vm.CleanupSubTabIndex);
         Assert.False(vm.HasPendingResidueHint);
     }
 
@@ -126,9 +133,13 @@ public class CrossPageNavigationTests
         });
         Assert.True(vm.HasPendingResidueHint);
 
-        vm.SelectedTabIndex = (int)MainTab.Leftovers;
+        vm.NavigateToDiskSpace();
+        vm.SelectedTabIndex = (int)MainTab.CleanupCenter;
+        Assert.True(vm.HasPendingResidueHint);
 
+        vm.CleanupSubTabIndex = (int)CleanupSubTab.Leftovers;
         Assert.False(vm.HasPendingResidueHint);
+        Assert.Equal((int)MainTab.CleanupCenter, vm.SelectedTabIndex);
     }
 
     [Fact]

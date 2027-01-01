@@ -176,6 +176,9 @@ public sealed class LeftoversViewModel : ObservableObject
     /// <summary>当前选中的注册表行。</summary>
     private RegistryOrphanItemViewModel? _selectedRegistry;
 
+    /// <summary>生产环境由 MainViewModel 注入，用于构建四层跨盘归属索引；测试默认 null 保持原有假索引行为。</summary>
+    public Func<IReadOnlyList<Core.Models.InstalledApp>, IReadOnlyList<string>, RubbishCleaner.Core.DiskCleanup.Claims.InstalledAppClaimIndex>? ClaimIndexBuilder { get; set; }
+
     public LeftoversViewModel()
         : this(
             LeftoverScanner.CreateDefault(),
@@ -651,6 +654,7 @@ public sealed class LeftoversViewModel : ObservableObject
             var installed = _installedAppsProvider();
             var profiles = _startupProfilesProvider();
 
+            var claimIndex = ClaimIndexBuilder?.Invoke(installed.Apps, installed.ClaimPaths);
             var options = new LeftoverScanOptions
             {
                 InstalledApps = installed.Apps,
@@ -659,6 +663,11 @@ public sealed class LeftoversViewModel : ObservableObject
                 // 只看可展示的软件，会把 SystemComponent / 无名称组件的目录误判成残留。
                 AdditionalClaimPaths = installed.ClaimPaths,
                 StartupProfiles = profiles,
+                ClaimIndex = claimIndex,
+                IncludeUpdaterLeftovers = claimIndex is not null,
+                UpdaterLocalAppDataRoots = claimIndex is not null
+                    ? RubbishCleaner.Core.DiskCleanup.UserProfilePaths.EnumerateRealProfiles().Select(p => p.LocalAppData).ToList()
+                    : null,
             };
 
             var progress = new Progress<LeftoverScanProgress>(p =>
@@ -746,9 +755,13 @@ public sealed class LeftoversViewModel : ObservableObject
         }
 
         var freshClaims = PathClaimGuard.BuildClaims(installed);
+        var freshIndex = ClaimIndexBuilder is null ? null : await Task.Run(() => ClaimIndexBuilder(installed.Apps, installed.ClaimPaths)).ConfigureAwait(true);
+        bool IsClaimedNow(string path)
+            => PathClaimGuard.IsClaimed(path, freshClaims) || (freshIndex?.IsClaimedByLayer1To3(path) ?? false);
+
         var claimedNow = Items
             .Where(i => i.CanDelete && i.Item.Confidence == LeftoverConfidence.High
-                        && PathClaimGuard.IsClaimed(i.DirectoryPath, freshClaims))
+                        && IsClaimedNow(i.DirectoryPath))
             .Select(i => i.Item)
             .ToList();
         var claimedPaths = new HashSet<string>(claimedNow.Select(i => i.DirectoryPath), StringComparer.OrdinalIgnoreCase);
@@ -794,7 +807,7 @@ public sealed class LeftoversViewModel : ObservableObject
         }
 
         StatusText = "正在移入回收站…";
-        var results = await Task.Run(() => cleaner.Execute(plan)).ConfigureAwait(true);
+        var results = await Task.Run(() => cleaner.Execute(plan, isClaimedNow: IsClaimedNow)).ConfigureAwait(true);
 
         var ok = results.Count(r => r.Success);
         var failed = results.Where(r => !r.Success).ToList();

@@ -45,6 +45,7 @@ public static class Program
         CheckSettingsTab(tabs);
         CheckMultiSelect(tabs);
         CheckCrossPageNavigation(tabs, window);
+        CheckCleanupCenterViews(tabs, window);
 
         Console.WriteLine();
         Console.WriteLine(_failed == 0 ? "==> UI 探针全部通过" : $"==> UI 探针失败 {_failed} 项");
@@ -208,12 +209,94 @@ public static class Program
             $"页签数与 MainTab 枚举一致（{tabs.Items.Count} vs {Enum.GetValues<MainTab>().Length}）");
 
         vm.GoToTabCommand.Execute("Leftovers");
-        Check(vm.SelectedTabIndex == (int)MainTab.Leftovers, "GoToTabCommand(\"Leftovers\") 应把 SelectedTabIndex 设成 2");
-        Check(tabs.SelectedIndex == (int)MainTab.Leftovers, "MainTabs.SelectedIndex 应跟随 SelectedTabIndex 绑定变化");
+        Check(vm.SelectedTabIndex == (int)MainTab.CleanupCenter, "GoToTabCommand(\"Leftovers\") 应把 SelectedTabIndex 设成 2（清理中心）");
+        Check(vm.CleanupSubTabIndex == (int)CleanupSubTab.Leftovers, "GoToTabCommand(\"Leftovers\") 应把 CleanupSubTabIndex 设成 1（卸载残留子页）");
+        Check(tabs.SelectedIndex == (int)MainTab.CleanupCenter, "MainTabs.SelectedIndex 应跟随 SelectedTabIndex 绑定变化");
 
         vm.SelectedTabIndex = (int)MainTab.Startup;
         Check(tabs.SelectedIndex == 0, "把 SelectedTabIndex 设回 0（启动项检测）应同步 TabControl");
 
+        Console.WriteLine();
+    }
+
+    private sealed class CollectingTraceListener(List<string> messages) : System.Diagnostics.TraceListener
+    {
+        public override void Write(string? message) { if (message is not null) messages.Add(message); }
+        public override void WriteLine(string? message) { if (message is not null) messages.Add(message); }
+    }
+
+    // ───────── 清理中心：LeftoversView / DiskSpaceCleanupView 无 Binding Error 且布局正常 ─────────
+
+    private static void CheckCleanupCenterViews(TabControl tabs, Window window)
+    {
+        Console.WriteLine("[5] 清理中心合并页（磁盘空间 / 卸载残留）与绑定错误检查");
+
+        var headers = tabs.Items.OfType<TabItem>().Select(t => (string?)t.Header).ToList();
+        Check(headers.Count == 6 && headers.Contains("清理中心") && !headers.Contains("残留扫描"),
+            $"主 Tab 应为 6 个且包含「清理中心」、不含旧「残留扫描」（实际：{string.Join("/", headers)}）");
+
+        var ccItem = tabs.Items.OfType<TabItem>().FirstOrDefault(t => (string?)t.Header == "清理中心");
+        var innerTabs = ccItem?.Content is DependencyObject contentRoot
+            ? Descendants(contentRoot).OfType<TabControl>().FirstOrDefault()
+            : null;
+        var innerHeaders = innerTabs?.Items.OfType<TabItem>().Select(t => (string?)t.Header).ToList();
+        Check(innerHeaders is { Count: 2 } && innerHeaders[0] == "磁盘空间" && innerHeaders[1] == "卸载残留",
+            $"清理中心内嵌子 Tab 应为「磁盘空间」「卸载残留」（实际：{(innerHeaders is null ? "null" : string.Join("/", innerHeaders))}）");
+
+        var vm = window.DataContext as MainViewModel ?? new MainViewModel();
+        vm.AutoLoadOnTabActivated = false;
+        vm.Leftovers.Items.Add(new LeftoverItemViewModel(new RubbishCleaner.Core.Models.LeftoverItem
+        {
+            Id = "probe-1",
+            DirectoryPath = @"C:\Probe\Leftover",
+            Kind = RubbishCleaner.Core.Models.LeftoverKind.OrphanedUninstallerDirectory,
+        }));
+        vm.Leftovers.FilteredItems.Add(vm.Leftovers.Items[0]);
+        vm.Leftovers.Selected = vm.Leftovers.Items[0];
+
+        var messages = new List<string>();
+        var listener = new CollectingTraceListener(messages);
+        var source = System.Diagnostics.PresentationTraceSources.DataBindingSource;
+        var oldLevel = source.Switch.Level;
+        source.Switch.Level = System.Diagnostics.SourceLevels.All;
+        source.Listeners.Add(listener);
+        System.Diagnostics.Trace.Listeners.Add(listener);
+        try
+        {
+            var leftView = new LeftoversView();
+            Check(leftView.DataContext is null, "LeftoversView 自身不设 DataContext（继承外层 DataContext）");
+            Check(leftView.Resources.Contains("LeftoverAllFilterButton") && leftView.Resources.Contains("LeftoverCleanableFilterButton"),
+                "LeftoversView 自带两个筛选按钮样式资源");
+
+            var host = new Grid { DataContext = vm };
+            host.Children.Add(leftView);
+            Layout(host, 1360, 900);
+            Check(ReferenceEquals(leftView.DataContext, vm), "LeftoversView 挂载后继承到 MainViewModel DataContext");
+
+            var leftScroll = Descendants(leftView).OfType<ScrollViewer>().ToList();
+            Pass($"LeftoversView 在 1360x900 下 Measure/Arrange 成功，内含 {leftScroll.Count} 个 ScrollViewer");
+
+            var diskView = new DiskSpaceCleanupView { DataContext = vm.DiskCleanup };
+            var host2 = new Grid { DataContext = vm.DiskCleanup };
+            host2.Children.Add(diskView);
+            Layout(host2, 1360, 900);
+            Check(diskView.ActualWidth >= 1000 && diskView.ActualHeight >= 600,
+                $"DiskSpaceCleanupView 在 1360x900 下尺寸正常（{diskView.ActualWidth:F0}x{diskView.ActualHeight:F0}）");
+
+            source.Flush();
+            System.Diagnostics.Trace.Flush();
+            var bindingErrors = messages
+                .Where(m => m.Contains("Error", StringComparison.OrdinalIgnoreCase) || m.Contains("System.Windows.Data Error", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            Check(bindingErrors.Count == 0,
+                $"LeftoversView / DiskSpaceCleanupView 绑定无 Error 级 Trace（共 {bindingErrors.Count} 条{(bindingErrors.Count > 0 ? "：" + string.Join(" | ", bindingErrors.Take(3)) : "")}）");
+        }
+        finally
+        {
+            source.Listeners.Remove(listener);
+            source.Switch.Level = oldLevel;
+            System.Diagnostics.Trace.Listeners.Remove(listener);
+        }
         Console.WriteLine();
     }
 

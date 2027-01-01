@@ -58,6 +58,13 @@ public sealed class LeftoverScanOptions
     /// <summary>是否统计目录大小（需要遍历子树，大目录会明显变慢）。</summary>
     public bool MeasureSize { get; init; } = true;
 
+    /// <summary>可选：跨盘四层归属索引（传入后启用叶名 token 认领、运行进程阻塞与孤儿 updater 补充来源）。</summary>
+    public DiskCleanup.Claims.InstalledAppClaimIndex? ClaimIndex { get; init; }
+
+    public bool IncludeUpdaterLeftovers { get; init; }
+
+    public IReadOnlyList<string>? UpdaterLocalAppDataRoots { get; init; }
+
     /// <summary>
     /// 默认扫描根目录（去重后按存在性过滤）。
     ///
