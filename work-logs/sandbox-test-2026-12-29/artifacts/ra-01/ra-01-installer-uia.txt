@@ -1,6 +1,0 @@
-﻿TOPWIN pid=8776 proc=kuai.zip cls=XApplication_WndCls name=[快压] rect=883,435,592,442
-TOPWIN pid=8776 proc=kuai.zip cls=XApplication_WndCls name=[SOUI_DUMMY_WND] rect=0,0,10,10
-TOPWIN pid=4668 proc=conhost cls=ConsoleWindowClass name=[管理员: C:\WINDOWS\SYSTEM32\cmd.exe] rect=-32000,-32000,160,28
-  ControlType.Button | [还原] | en=True off=True xy=(-31987,-31999,47x27)
-  ControlType.Button | [最大化] | en=True off=True xy=(-31940,-31999,46x27)
-  ControlType.Button | [关闭] | en=True off=True xy=(-31894,-31999,47x27)

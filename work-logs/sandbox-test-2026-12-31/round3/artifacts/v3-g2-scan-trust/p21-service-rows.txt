@@ -1,2 +1,0 @@
-﻿vmtoolsd | 注册表 Run（本机）、Windows 服务 | Broadcom Inc | 白名单 | 正常 | C:\Program Files\VMware\VMware Tools\vmtoolsd.exe
-VGAuthService | Windows 服务 | Broadcom Inc | 白名单 | 正常 | C:\Program Files\VMware\VMware Tools\VMware VGAuth\VGAuthService.exe

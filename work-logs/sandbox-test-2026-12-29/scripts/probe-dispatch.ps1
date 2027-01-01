@@ -1,1 +1,0 @@
-SbLog "hello from dispatch"
